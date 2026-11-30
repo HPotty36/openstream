@@ -376,6 +376,12 @@ fun WatchScreen(
             val playing = queue ?: continue
             val index = playing.index
             val next = playing.itemAt(index + 1)
+            // The next page did not load: that is not the end of the playlist, and the bar's next button can try again.
+            val pageFailed = playing.items.error
+            if (next == null && pageFailed != null) {
+                error = pageFailed
+                continue
+            }
             if (next == null) {
                 savePlaylistProgress(playing.playlist, PlaylistProgress(current.id, index, finished = true))
                 upNext = UpNext.End
