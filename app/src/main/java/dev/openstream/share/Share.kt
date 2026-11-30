@@ -7,6 +7,7 @@ import android.content.Intent
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
 import dev.openstream.sponsor.youtubeVideoId
 
@@ -41,6 +42,10 @@ fun shareLink(channel: Channel): String? = if (channel.id.isEmpty()) null else w
     PlatformId.CHZZK -> "https://chzzk.naver.com/${channel.id}"
     PlatformId.TWITCH -> "https://www.twitch.tv/${channel.id}"
 }
+
+/** A YouTube playlist is its own address; CHZZK's playlists have no page of their own to send. */
+fun shareLink(playlist: Playlist): String? =
+    playlist.id.takeIf { playlist.platform == PlatformId.YOUTUBE && it.startsWith("https://www.youtube.com/") }
 
 private fun Long?.param(name: String, value: (Long) -> String): String = if (this == null) "" else "?$name=${value(this)}"
 

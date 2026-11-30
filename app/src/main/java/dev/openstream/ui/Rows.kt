@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -176,10 +177,17 @@ fun Modifier.thumbnailFrame(colors: ColorScheme): Modifier =
         .background(colors.surfaceContainerHighest)
         .border(1.dp, colors.outlineVariant, RoundedCornerShape(8.dp))
 
+/** [watched]: how much of it was seen, 0 to 1, drawn as a thin bar along the bottom; null for none. */
 @Composable
-fun Thumbnail(item: StreamItem, modifier: Modifier = Modifier) {
+fun Thumbnail(item: StreamItem, modifier: Modifier = Modifier, watched: Float? = null) {
     Box(modifier.thumbnailFrame(MaterialTheme.colorScheme)) {
         AsyncImage(item.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (watched != null && watched > 0f) {
+            Box(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth(watched.coerceAtMost(1f)).height(3.dp)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
         val badge = when {
             item.kind == ItemKind.LIVE -> "LIVE"
             item.durationSeconds != null -> formatDuration(item.durationSeconds)
@@ -207,15 +215,26 @@ fun Modifier.openOrShare(context: Context, link: String?, title: String?, onClic
     if (link == null) clickable(onClick = onClick)
     else combinedClickable(onLongClickLabel = "공유", onLongClick = { context.share(link, title) }, onClick = onClick)
 
+/** [watched]: see [Thumbnail]. [note]: a short line in the accent color under the rest, such as which one is next. */
 @Composable
-fun VideoRow(item: StreamItem, onClick: () -> Unit, showChannel: Boolean = true, showPlatform: Boolean = false) {
+fun VideoRow(
+    item: StreamItem,
+    onClick: () -> Unit,
+    showChannel: Boolean = true,
+    showPlatform: Boolean = false,
+    watched: Float? = null,
+    note: String? = null,
+) {
     val context = LocalContext.current
     Row(Modifier.fillMaxWidth().openOrShare(context, shareLink(item), item.title, onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Thumbnail(item, Modifier.width(152.dp))
+        Thumbnail(item, Modifier.width(152.dp), watched)
         Spacer(Modifier.width(12.dp))
         Column {
             Text(autoTranslated(item.title), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             MetaLine(item, showChannel, showPlatform, Modifier.padding(top = 4.dp))
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+            }
         }
     }
 }

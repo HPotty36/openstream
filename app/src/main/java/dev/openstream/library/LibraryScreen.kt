@@ -46,6 +46,8 @@ import androidx.compose.foundation.clickable
 import dev.openstream.download.SavedFile
 import dev.openstream.ui.formatDuration
 import dev.openstream.platform.Channel
+import dev.openstream.platform.Playlist
+import dev.openstream.playlist.PlaylistRow
 import dev.openstream.platform.StreamItem
 import dev.openstream.ui.ChannelRow
 import dev.openstream.ui.VideoCard
@@ -53,7 +55,9 @@ import dev.openstream.ui.VideoRow
 import dev.openstream.ui.windowLayout
 import kotlinx.coroutines.launch
 
-private enum class Section(val label: String) { CHANNELS("채널"), LATER("나중에 보기"), HISTORY("기록"), DOWNLOADS("다운로드") }
+private enum class Section(val label: String) {
+    CHANNELS("채널"), LATER("나중에 보기"), PLAYLISTS("재생목록"), HISTORY("기록"), DOWNLOADS("다운로드")
+}
 
 /** What is kept on the device in place of an account: the subscriptions, the saved videos and the history. */
 @Composable
@@ -63,6 +67,7 @@ fun LibraryScreen(
     onChannel: (Channel) -> Unit,
     onItem: (StreamItem) -> Unit,
     onLocal: (SavedFile) -> Unit,
+    onPlaylist: (Playlist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -130,6 +135,24 @@ fun LibraryScreen(
                                 )
                             }
                             IconButton(onClick = { scope.launch { downloads.delete(file) } }) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (section == Section.PLAYLISTS) {
+            val saved by produceState<List<SavedPlaylist>?>(null, changes) { value = library.savedPlaylists() }
+            val list = saved
+            when {
+                list == null -> {}
+                list.isEmpty() -> Message("저장한 재생목록이 없습니다.")
+                else -> LazyColumn {
+                    items(list, key = { "${it.playlist.platform.id}|${it.playlist.id}" }) { (playlist, progress) ->
+                        val note = listOfNotNull(playlist.channel.name.takeIf { it.isNotBlank() }, progressLabel(progress, playlist.videoCount))
+                            .joinToString(" · ")
+                        PlaylistRow(playlist, note, onClick = { onPlaylist(playlist) }) {
+                            IconButton(onClick = { scope.launch { library.savePlaylist(playlist, saved = false) } }) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }

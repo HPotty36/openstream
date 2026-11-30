@@ -133,8 +133,12 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 private sealed interface Screen {
     data class OfChannel(val channel: Channel) : Screen
-    /** [startMs]: a link's start time, which wins over where the video was left. */
-    data class Watch(val item: StreamItem, val startMs: Long? = null) : Screen
+    /**
+     * [startMs]: a link's start time, which wins over where the video was left.
+     * [queue]: the playlist it is played from, which goes on to its next video.
+     */
+    data class Watch(val item: StreamItem, val startMs: Long? = null, val queue: dev.openstream.watch.PlaylistQueue? = null) : Screen
+    data class OfPlaylist(val playlist: dev.openstream.platform.Playlist) : Screen
     data class Local(val file: SavedFile) : Screen
     data object Subscriptions : Screen
     data object RefreshFailures : Screen
@@ -211,6 +215,7 @@ private fun Root(app: App) {
                 onChannel = { stack.add(Screen.OfChannel(it)) },
                 onItem = { stack.add(Screen.Watch(it)) },
                 onLocal = { stack.add(Screen.Local(it)) },
+                onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
                 modifier = modifier,
             )
             Tab.SETTINGS -> SettingsScreen(app.settings, app.library, app.updater, app.scope, onImported = app.feed::refresh, modifier = modifier)
@@ -259,6 +264,13 @@ private fun Root(app: App) {
                             onBack = { stack.removeAt(stack.lastIndex) },
                             onItem = { stack.add(Screen.Watch(it)) },
                             onLink = openLink,
+                            onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
+                        )
+                        is Screen.OfPlaylist -> dev.openstream.playlist.PlaylistScreen(
+                            app.platform(screen.playlist.platform) ?: app.youtube, screen.playlist, app.library,
+                            onBack = { stack.removeAt(stack.lastIndex) },
+                            onChannel = { stack.add(Screen.OfChannel(it)) },
+                            onPlay = { queue -> stack.add(Screen.Watch(queue.current, queue = queue)) },
                         )
                         is Screen.Watch -> WatchScreen(
                             app.platform(screen.item.platform) ?: app.youtube, screen.item, app.settings, app.translator,

@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ChannelTab
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
+import dev.openstream.playlist.PlaylistCard
+import dev.openstream.playlist.PlaylistRow
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
 import dev.openstream.translate.TextKind
@@ -77,6 +80,7 @@ fun ChannelScreen(
     onItem: (StreamItem) -> Unit,
     /** Opens a web address from the channel's about text. */
     onLink: (String) -> Unit,
+    onPlaylist: (Playlist) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     // Only YouTube has shorts.
@@ -84,7 +88,10 @@ fun ChannelScreen(
     val lists = remember(channel.id) {
         TABS.associate { (tab, _) -> tab to Paged(scope) { platform.channelItems(channel.id, tab, it) } }
     }
+    val playlists = remember(channel.id) { Paged(scope) { platform.channelPlaylists(channel.id, it) } }
     var selected by remember { mutableStateOf(ChannelTab.VIDEOS) }
+    // The playlists tab comes last, where the platform has playlists; it is not one of the video lists.
+    var showPlaylists by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -123,27 +130,49 @@ fun ChannelScreen(
                     .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
             )
         }
-        PrimaryTabRow(selectedTabIndex = TABS.indexOfFirst { it.first == selected }) {
+        PrimaryTabRow(selectedTabIndex = if (showPlaylists) TABS.size else TABS.indexOfFirst { it.first == selected }) {
             TABS.forEach { (tab, label) ->
                 Tab(
-                    selected = selected == tab,
-                    onClick = { selected = tab },
+                    selected = !showPlaylists && selected == tab,
+                    onClick = { selected = tab; showPlaylists = false },
                     text = { Text(label) },
                     // Only the open tab carries the accent; the others stay quiet.
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (platform.hasPlaylists) {
+                Tab(
+                    selected = showPlaylists,
+                    onClick = { showPlaylists = true },
+                    text = { Text("재생목록") },
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        val list = lists.getValue(selected)
-        if (windowLayout().tablet) {
-            LazyVerticalGrid(GridCells.Adaptive(260.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-                gridItems(list.items) { item -> VideoCard(item, onClick = { onItem(item) }, showChannel = false) }
-                item(span = { GridItemSpan(maxLineSpan) }) { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
+        if (showPlaylists) {
+            if (windowLayout().tablet) {
+                LazyVerticalGrid(GridCells.Adaptive(260.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                    gridItems(playlists.items) { playlist -> PlaylistCard(playlist, onClick = { onPlaylist(playlist) }) }
+                    item(span = { GridItemSpan(maxLineSpan) }) { PagedFooter(playlists, empty = "재생목록이 없습니다.") }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(playlists.items) { playlist -> PlaylistRow(playlist, note = null, onClick = { onPlaylist(playlist) }) }
+                    item { PagedFooter(playlists, empty = "재생목록이 없습니다.") }
+                }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(list.items) { item -> VideoRow(item, onClick = { onItem(item) }, showChannel = false) }
-                item { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
+            val list = lists.getValue(selected)
+            if (windowLayout().tablet) {
+                LazyVerticalGrid(GridCells.Adaptive(260.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+                    gridItems(list.items) { item -> VideoCard(item, onClick = { onItem(item) }, showChannel = false) }
+                    item(span = { GridItemSpan(maxLineSpan) }) { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(list.items) { item -> VideoRow(item, onClick = { onItem(item) }, showChannel = false) }
+                    item { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
+                }
             }
         }
     }

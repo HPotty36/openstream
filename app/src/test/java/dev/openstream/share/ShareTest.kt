@@ -3,6 +3,7 @@ package dev.openstream.share
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
 import dev.openstream.watch.LinkTarget
 import dev.openstream.watch.linkTarget
@@ -21,6 +22,12 @@ class ShareTest {
     private val chzzkLive = item(PlatformId.CHZZK, "live:a7e175625fdea5a7d98428302b7aa57f", ItemKind.LIVE)
     private val twitchVideo = item(PlatformId.TWITCH, "video:2600000000")
     private val twitchLive = item(PlatformId.TWITCH, "live:zilioner", ItemKind.LIVE)
+
+    @Test fun playlistsShareTheirYouTubeAddress() {
+        val list = "https://www.youtube.com/playlist?list=PL1"
+        assertEquals(list, shareLink(Playlist(PlatformId.YOUTUBE, list, "t", Channel(PlatformId.YOUTUBE, "", ""))))
+        assertNull(shareLink(Playlist(PlatformId.CHZZK, "playlist:1", "t", Channel(PlatformId.CHZZK, "c", ""))))
+    }
 
     @Test fun eachPlatformsOwnAddress() {
         assertEquals("https://youtu.be/q6fgVVmdpgY", shareLink(youtube))
