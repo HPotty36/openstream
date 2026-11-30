@@ -148,7 +148,15 @@ private val pieced = androidx.media3.datasource.DataSource.Factory { PiecedDataS
 private fun mediaSource(source: Source): MediaSource {
     val item = MediaItem.fromUri(source.url)
     return when (source.type) {
-        SourceType.HLS -> HlsMediaSource.Factory(http).createMediaSource(item)
+        SourceType.HLS -> {
+            // Every request under a signed master carries its signature (see carrySignature).
+            val signed = androidx.media3.datasource.ResolvingDataSource.Factory(http) { spec ->
+                val url = spec.uri.toString()
+                val carried = carrySignature(source.url, url)
+                if (carried == url) spec else spec.withUri(android.net.Uri.parse(carried))
+            }
+            HlsMediaSource.Factory(signed).createMediaSource(item)
+        }
         SourceType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
         SourceType.PROGRESSIVE -> {
             val video = ProgressiveMediaSource.Factory(pieced).createMediaSource(item)
