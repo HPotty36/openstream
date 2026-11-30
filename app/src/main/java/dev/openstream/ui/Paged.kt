@@ -110,8 +110,15 @@ fun <T> PagedFooter(paged: Paged<T>, empty: String, modifier: Modifier = Modifie
                 Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = paged::loadMore) { Text("다시 시도") }
             }
+            // A note can run to two lines, so it keeps off the edges and stays centered.
             paged.ended -> if (paged.items.isEmpty()) {
-                Text(paged.note ?: empty, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    paged.note ?: empty,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
             }
             else -> {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
