@@ -47,8 +47,21 @@ data class StreamItem(
     val ageRestricted: Boolean = false,
 )
 
-/** [next] goes back into the same call for the following page; null on the last one. */
-data class Page<T>(val items: List<T>, val next: String? = null)
+/**
+ * [next] goes back into the same call for the following page; null on the last one.
+ * [note] says why a list is empty, when the platform tells.
+ */
+data class Page<T>(val items: List<T>, val next: String? = null, val note: String? = null)
+
+/** A list of videos a channel put together. [videoCount] is null when the platform does not say. */
+data class Playlist(
+    val platform: PlatformId,
+    val id: String,
+    val title: String,
+    val channel: Channel,
+    val thumbnailUrl: String? = null,
+    val videoCount: Int? = null,
+)
 
 sealed interface SearchResult {
     data class OfChannel(val channel: Channel) : SearchResult
@@ -148,6 +161,17 @@ interface StreamingPlatform {
     suspend fun about(channelId: String): String?
 
     suspend fun channelItems(channelId: String, tab: ChannelTab, page: String? = null): Page<StreamItem>
+
+    /** Whether channels here have playlists to show; the channel page offers the tab only then. */
+    val hasPlaylists: Boolean get() = false
+
+    suspend fun channelPlaylists(channelId: String, page: String? = null): Page<Playlist> = Page(emptyList())
+
+    /** [playlist] as the platform has it now: its title, count and picture may have changed since it was saved. */
+    suspend fun playlist(playlist: Playlist): Playlist = playlist
+
+    /** The playlist's videos in its own order. */
+    suspend fun playlistItems(playlist: Playlist, page: String? = null): Page<StreamItem> = Page(emptyList())
 
     /** The channel's newest uploads in one cheap request; this is what the subscription feed is built from. */
     suspend fun latest(channel: Channel): List<StreamItem>

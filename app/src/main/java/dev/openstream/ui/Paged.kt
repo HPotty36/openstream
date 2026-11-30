@@ -22,6 +22,8 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
@@ -35,26 +37,51 @@ class Paged<T>(private val scope: CoroutineScope, private val load: suspend (Str
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var ended by mutableStateOf(false); private set
+    /** What the platform said about an empty list, such as a region hiding it. */
+    var note by mutableStateOf<String?>(null); private set
     private var next: String? = null
+    // One page at a time, whether the list scrolls to its end or playback waits for the next video.
+    private val turn = Mutex()
 
     fun loadMore() {
         if (loading || ended) return
+        // Set before the launch, so a second call in the same frame does not queue another page.
+        loading = true
+        scope.launch { more() }
+    }
+
+    /** Loads the next page and waits for it. True when it brought at least one item. */
+    suspend fun more(): Boolean = turn.withLock {
+        if (ended) {
+            loading = false
+            return@withLock false
+        }
         loading = true
         error = null
-        scope.launch {
-            try {
-                val page = load(next)
-                items = items + page.items
-                next = page.next
-                ended = page.next == null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = errorText(e)
-            } finally {
-                loading = false
-            }
+        try {
+            val page = load(next)
+            items = items + page.items
+            next = page.next
+            note = page.note
+            ended = page.next == null
+            page.items.isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = errorText(e)
+            false
+        } finally {
+            loading = false
         }
+    }
+
+    /** Loads pages until [done] holds for what is loaded, the list ends or a page fails; returns [done] at the end. */
+    suspend fun loadUntil(done: (List<T>) -> Boolean): Boolean {
+        while (!done(items) && !ended) {
+            more()
+            if (error != null) break
+        }
+        return done(items)
     }
 }
 
@@ -84,7 +111,7 @@ fun <T> PagedFooter(paged: Paged<T>, empty: String, modifier: Modifier = Modifie
                 TextButton(onClick = paged::loadMore) { Text("다시 시도") }
             }
             paged.ended -> if (paged.items.isEmpty()) {
-                Text(empty, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Text(paged.note ?: empty, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             else -> {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)

@@ -21,6 +21,7 @@ import dev.openstream.platform.youtube.USER_AGENT
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.Locale
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -34,6 +35,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -56,6 +58,13 @@ private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive
 private fun JsonObject.child(key: String): JsonObject? = this[key] as? JsonObject
 private fun JsonObject.list(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 private fun time(text: String?): Long? = text?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+/**
+ * Seen from Korea, Twitch counts a channel's past broadcasts but lists none of them. When that
+ * happens the empty list says so, with the count, instead of looking like a channel without replays.
+ */
+internal fun hiddenNote(listed: Int, total: Int): String? =
+    if (listed == 0 && total > 0) "한국에서는 트위치가 다시보기를 보여주지 않습니다. (다시보기 ${String.format(Locale.ROOT, "%,d", total)}개)" else null
 
 /** One line of Twitch chat as a message, or null for every other kind of line. */
 fun parseChatLine(line: String): ChatMessage? {
@@ -200,13 +209,16 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     private fun videos(login: String, after: String?, count: Int): Pair<JsonObject, Page<StreamItem>> {
         val cursor = if (after == null) "" else ",after:\"$after\""
-        val user = user(login, "videos(first:$count,sort:TIME$cursor){edges{cursor node{$VIDEO}} pageInfo{hasNextPage}}")
+        val user = user(login, "videos(first:$count,sort:TIME$cursor){totalCount edges{cursor node{$VIDEO}} pageInfo{hasNextPage}}")
         val channel = channelOf(user)
-        val edges = user.child("videos")?.list("edges").orEmpty()
-        val more = (user.child("videos")?.child("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
+        val videos = user.child("videos")
+        val edges = videos?.list("edges").orEmpty()
+        val more = (videos?.child("pageInfo")?.get("hasNextPage") as? JsonPrimitive)?.booleanOrNull == true
         val items = edges.mapNotNull { edge -> edge.child("node")?.let { videoItem(it, channel) } }
+        val total = (videos?.get("totalCount") as? JsonPrimitive)?.intOrNull ?: 0
         // In some countries Twitch lists no past broadcasts at all and still says there are more.
-        return user to Page(items, if (more && items.isNotEmpty()) edges.last().text("cursor") else null)
+        val note = if (after == null) hiddenNote(items.size, total) else null
+        return user to Page(items, if (more && items.isNotEmpty()) edges.last().text("cursor") else null, note)
     }
 
     override suspend fun channelItems(channelId: String, tab: ChannelTab, page: String?): Page<StreamItem> =

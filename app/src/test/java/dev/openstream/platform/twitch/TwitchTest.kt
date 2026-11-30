@@ -19,6 +19,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class TwitchTest {
+    @Test fun saysWhenReplaysAreHidden() {
+        assertEquals("한국에서는 트위치가 다시보기를 보여주지 않습니다. (다시보기 1,615개)", hiddenNote(listed = 0, total = 1615))
+        assertNull(hiddenNote(listed = 0, total = 0))
+        assertNull(hiddenNote(listed = 20, total = 1615))
+    }
+
     @Test fun readsChatLines() {
         val line = "@badge-info=;color=#1E90FF;display-name=Foo_Bar;emotes=;id=abc-123;mod=0 :foo_bar!foo_bar@foo_bar.tmi.twitch.tv PRIVMSG #chan :hello : world"
         assertEquals(ChatMessage("abc-123", "Foo_Bar", "hello : world"), parseChatLine(line))
