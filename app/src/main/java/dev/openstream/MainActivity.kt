@@ -275,6 +275,10 @@ private fun Root(app: App) {
                         is Screen.Watch -> WatchScreen(
                             app.platform(screen.item.platform) ?: app.youtube, screen.item, app.settings, app.translator,
                             startAt = screen.startMs,
+                            queue = screen.queue,
+                            onPlaylistProgress = { playlist, progress ->
+                                app.scope.launch { app.library.setPlaylistProgress(playlist, progress) }
+                            },
                             active = index == stack.lastIndex,
                             pip = pip,
                             keys = app.playerKeys,

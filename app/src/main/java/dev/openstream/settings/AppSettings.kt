@@ -50,6 +50,15 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
         _leaveMode.value = mode
     }
 
+    // Playing a playlist goes on to its next video by itself unless this is turned off.
+    private val _autoplay = MutableStateFlow(prefs.getBoolean("autoplay", true))
+    val autoplay: StateFlow<Boolean> = _autoplay
+
+    fun setAutoplay(on: Boolean) {
+        prefs.edit().putBoolean("autoplay", on).apply()
+        _autoplay.value = on
+    }
+
     private val _notifyUpdates = MutableStateFlow(prefs.getBoolean("notify_updates", false))
     val notifyUpdates: StateFlow<Boolean> = _notifyUpdates
 

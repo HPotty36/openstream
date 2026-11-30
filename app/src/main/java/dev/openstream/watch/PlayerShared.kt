@@ -111,20 +111,7 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "백그라운드 재생", NotificationManager.IMPORTANCE_LOW))
-        }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, PlaybackService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(intent?.getStringExtra(TITLE) ?: getString(R.string.app_name))
-            .setContentText("재생 중")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(0, "정지", stop)
-            .build()
+        val notification = notification(this, intent?.getStringExtra(TITLE) ?: getString(R.string.app_name))
         // Always first, also for a stop: a service asked to start in the foreground has to do so before it may end.
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         else startForeground(ID, notification)
@@ -151,6 +138,29 @@ class PlaybackService : Service() {
         private const val STOP = "dev.openstream.STOP"
         private const val QUIET_STOP = "dev.openstream.QUIET_STOP"
         @Volatile private var running = false
+
+        private fun notification(context: Context, title: String): Notification {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL, "백그라운드 재생", NotificationManager.IMPORTANCE_LOW))
+            }
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val stop = PendingIntent.getService(context, 1, Intent(context, PlaybackService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText("재생 중")
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(0, "정지", stop)
+                .build()
+        }
+
+        /** While the sound plays out of sight and a playlist moves on, the notification names the new video. */
+        fun retitle(context: Context, title: String) {
+            if (!running) return
+            runCatching { context.getSystemService(NotificationManager::class.java).notify(ID, notification(context, title)) }
+        }
 
         fun start(context: Context, title: String) {
             running = true

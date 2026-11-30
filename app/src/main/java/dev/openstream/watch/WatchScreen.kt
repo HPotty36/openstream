@@ -133,7 +133,13 @@ import dev.openstream.ui.errorText
 import dev.openstream.ui.published
 import dev.openstream.ui.relativeTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel as Mailbox
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import dev.openstream.library.PlaylistProgress
+import dev.openstream.platform.Playlist
 
 private val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true)
 // Whole files are read piece by piece, which YouTube sends at full speed (see YouTubePieces).
@@ -150,6 +156,25 @@ private fun mediaSource(source: Source): MediaSource {
             if (audio == null) video else MergingMediaSource(video, audio)
         }
     }
+}
+
+/** How long the next video of a playlist waits before it plays by itself. */
+private const val COUNTDOWN_SECONDS = 5
+
+/** A video to put in the player; [startAt] wins over where it was left. */
+private data class Load(val item: StreamItem, val startAt: Long?)
+
+/**
+ * What the player holds now, in plain fields rather than Compose state: the code that moves a playlist on
+ * reads them while the app is out of sight, where state written for the screen is never drawn.
+ */
+private class NowPlaying {
+    var playback: Playback? = null
+    var source: Source? = null
+    var segments: List<SkipSegment> = emptyList()
+    /** The current video reached the point of playing; an error after that is a stall, not a video that cannot play. */
+    var started = false
+    var countdown: Job? = null
 }
 
 /** The quality button of a stream that comes in several: what is offered, what was picked, and the button's words. */
@@ -187,20 +212,37 @@ fun WatchScreen(
     onSubscribed: (Channel) -> Unit,
     /** Opens a web address from the description or a comment: in the app when it is one of ours, else in the browser. */
     onLink: (String) -> Unit,
+    /** The playlist this is played from; at the end of a video it goes on to the next one. */
+    queue: PlaylistQueue? = null,
+    /** Where in [queue]'s playlist watching has got to, each time that changes. */
+    onPlaylistProgress: (Playlist, PlaylistProgress) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // The video on now: the one opened, or the one its playlist has moved on to.
+    var current by remember { mutableStateOf(item) }
     // Where the video was left the last time, to pick it up from there.
     var resumeAt by remember { mutableLongStateOf(0L) }
     var later by remember { mutableStateOf(false) }
     var playback by remember { mutableStateOf<Playback?>(null) }
-    LaunchedEffect(playback) { later = library.contains(ItemList.LATER, playback?.item ?: item) }
+    LaunchedEffect(playback, current) { later = library.contains(ItemList.LATER, playback?.item ?: current) }
     var source by remember { mutableStateOf<Source?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
+    var upNext by remember { mutableStateOf<UpNext?>(null) }
+    val now = remember { NowPlaying() }
+    val loads = remember { Mailbox<Load>(Mailbox.CONFLATED) }
+    val ends = remember { Mailbox<Unit>(Mailbox.CONFLATED) }
+    val saveProgress by rememberUpdatedState(onProgress)
+    val savePlaylistProgress by rememberUpdatedState(onPlaylistProgress)
+    val activeNow by rememberUpdatedState(active)
+    // The player lets the phone sleep once a video ends; with the screen off this keeps it awake through the
+    // countdown and the next video's load, and lets go as soon as that one is in the player.
+    val between = remember {
+        context.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "openstream:playlist").apply { setReferenceCounted(false) }
+    }
 
     val player = remember { buildPlayer(context) }
-    val latestPlayback by rememberUpdatedState(playback)
     // A stream in several qualities (live, replays) starts at the best one; the viewer can pick another.
     var quality by remember { mutableStateOf<QualityChoice>(QualityChoice.Best) }
     var variants by remember { mutableStateOf(emptyList<Variant>()) }
@@ -211,6 +253,13 @@ fun WatchScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(e: PlaybackException) {
                 error = "재생하지 못했습니다 (${e.errorCodeName})."
+                // A video in a playlist that never got going is passed over; one that stops partway waits for a retry.
+                if (queue != null && !now.started) ends.trySend(Unit)
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) now.started = true
+                if (state == Player.STATE_ENDED) ends.trySend(Unit)
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -225,65 +274,150 @@ fun WatchScreen(
         }
         player.addListener(listener)
         onDispose {
-            latestPlayback?.item?.takeIf { it.kind != ItemKind.LIVE && player.currentPosition > 0 }
+            now.playback?.item?.takeIf { it.kind != ItemKind.LIVE && player.currentPosition > 0 }
                 ?.let { onProgress(it, player.currentPosition) }
             player.release()
+            if (between.isHeld) between.release()
             (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    LaunchedEffect(item.id, attempt) {
+    // Everything below that moves playback along runs in coroutines started once, with the screen. A playlist
+    // goes on while the app plays sound out of sight or sits in the small window, where nothing is redrawn and
+    // no effect keyed on new state would start.
+    fun play(chosen: Source, position: Long) {
+        now.source = chosen
         error = null
+        player.setMediaSource(mediaSource(chosen))
+        player.prepare()
+        if (position > 0) player.seekTo(position)
+        if (between.isHeld) between.release()
+    }
+
+    // A video that cannot be played at all counts as over, so a playlist can go past it.
+    fun failed(message: String) {
+        error = message
+        if (queue != null) ends.trySend(Unit)
+    }
+
+    suspend fun open(load: Load) {
+        now.countdown?.cancel()
+        upNext = null
+        error = null
+        player.stop()
+        // A new video plays even when the last one was paused before the viewer moved on.
+        player.playWhenReady = true
+        now.playback = null
+        now.segments = emptyList()
+        now.started = false
+        current = load.item
+        playback = null
         try {
-            val loaded = platform.playback(item.id)
+            val loaded = platform.playback(load.item.id)
             if (loaded.item.ageRestricted && !settings.showAgeRestricted.value) {
-                error = "연령 제한 영상입니다. 설정에서 표시를 켜면 볼 수 있습니다."
-                return@LaunchedEffect
+                failed("연령 제한 영상입니다. 설정에서 표시를 켜면 볼 수 있습니다.")
+                return
             }
             if (loaded.item.kind != ItemKind.LIVE) {
                 val left = library.position(loaded.item)
                 val length = (loaded.item.durationSeconds ?: Long.MAX_VALUE / 1000) * 1000
                 // A link's time comes first; a video left in its last seconds starts over.
-                resumeAt = startAt?.takeIf { it < length } ?: if (left < length - 10_000) left else 0
+                resumeAt = load.startAt?.takeIf { it < length } ?: if (left < length - 10_000) left else 0
             }
-            onProgress(loaded.item, resumeAt)
+            saveProgress(loaded.item, resumeAt)
+            now.playback = loaded
             playback = loaded
-            source = loaded.sources.firstOrNull { (it.height ?: 0) in 1..1080 } ?: loaded.sources.firstOrNull()
-            if (source == null) error = "재생할 수 있는 형식이 없습니다."
+            val chosen = loaded.sources.firstOrNull { (it.height ?: 0) in 1..1080 } ?: loaded.sources.firstOrNull()
+            source = chosen
+            if (chosen == null) {
+                failed("재생할 수 있는 형식이 없습니다.")
+                return
+            }
+            play(chosen, resumeAt)
+            now.segments = skipSegments(loaded.item)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = errorText(e)
+            if (now.playback == null) failed(errorText(e))
         }
     }
-    LaunchedEffect(source, attempt) {
-        val chosen = source ?: return@LaunchedEffect
-        error = null
-        val position = player.currentPosition.takeIf { it > 0 } ?: resumeAt
-        player.setMediaSource(mediaSource(chosen))
-        player.prepare()
-        if (position > 0) player.seekTo(position)
+
+    // One load at a time: a newer one (the next video, a retry) cancels one still on its way.
+    LaunchedEffect(Unit) {
+        queue?.let { savePlaylistProgress(it.playlist, PlaylistProgress(item.id, it.index)) }
+        loads.trySend(Load(item, startAt))
+        loads.receiveAsFlow().collectLatest { open(it) }
     }
-    LaunchedEffect(playback) {
-        val watched = playback?.item?.takeIf { it.kind != ItemKind.LIVE } ?: return@LaunchedEffect
+    val retry: () -> Unit = { loads.trySend(Load(current, player.currentPosition.takeIf { it > 0 })) }
+    // Another pick of quality for the same video; a new video's source is already in the player.
+    LaunchedEffect(source) {
+        val chosen = source ?: return@LaunchedEffect
+        if (chosen !== now.source) play(chosen, player.currentPosition.takeIf { it > 0 } ?: resumeAt)
+    }
+
+    suspend fun advance(index: Int) {
+        val playing = queue ?: return
+        now.countdown?.cancel()
+        upNext = null
+        val target = playing.itemAt(index) ?: return
+        now.playback?.item?.takeIf { it.kind != ItemKind.LIVE && player.currentPosition > 0 }
+            ?.let { saveProgress(it, player.currentPosition) }
+        playing.index = index
+        savePlaylistProgress(playing.playlist, PlaylistProgress(target.id, index))
+        PlaybackService.retitle(context, target.title)
+        loads.trySend(Load(target, null))
+    }
+    val pick: (Int) -> Unit = { index -> scope.launch { advance(index) } }
+
+    // The end of a video in a playlist: the next one comes up, by itself unless autoplay is off.
+    LaunchedEffect(Unit) {
+        while (true) {
+            ends.receive()
+            val playing = queue ?: continue
+            val index = playing.index
+            val next = playing.itemAt(index + 1)
+            if (next == null) {
+                savePlaylistProgress(playing.playlist, PlaylistProgress(current.id, index, finished = true))
+                upNext = UpNext.End
+                continue
+            }
+            savePlaylistProgress(playing.playlist, PlaylistProgress(next.id, index + 1))
+            // Not while another screen covers this one: it waits there with the button instead.
+            if (settings.autoplay.value && activeNow) {
+                between.acquire(60_000)
+                now.countdown = scope.launch {
+                    for (left in COUNTDOWN_SECONDS downTo 1) {
+                        upNext = UpNext.Next(next, left)
+                        delay(1000)
+                    }
+                    now.countdown = null
+                    advance(index + 1)
+                }
+            } else {
+                upNext = UpNext.Next(next, null)
+            }
+        }
+    }
+    val cancelCountdown: () -> Unit = {
+        now.countdown?.cancel()
+        now.countdown = null
+        if (between.isHeld) between.release()
+        (upNext as? UpNext.Next)?.let { upNext = it.copy(secondsLeft = null) }
+    }
+
+    LaunchedEffect(Unit) {
         while (true) {
             delay(10_000)
-            if (player.isPlaying) onProgress(watched, player.currentPosition)
+            val watched = now.playback?.item?.takeIf { it.kind != ItemKind.LIVE } ?: continue
+            if (player.isPlaying) saveProgress(watched, player.currentPosition)
         }
     }
     // Jumps over the stretches viewers marked as sponsor reads.
-    LaunchedEffect(playback) {
-        val watched = playback?.item ?: return@LaunchedEffect
-        val segments = try {
-            skipSegments(watched)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyList()
-        }
-        if (segments.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         while (true) {
             delay(300)
+            val segments = now.segments
+            if (segments.isEmpty()) continue
             val at = player.currentPosition
             // Not in its last second: seeking back into a segment's end should not skip again.
             val segment = segments.firstOrNull { at >= it.startMs && at < it.endMs - 1000 } ?: continue
@@ -308,7 +442,7 @@ fun WatchScreen(
     // Read through derivedStateOf, so the header changes only when the chapter does, not twice a second.
     val chapterIndex by remember(chapters) { derivedStateOf { chapterAt(chapters, positionMs) } }
     val toggleLater: () -> Unit = {
-        val target = playback?.item ?: item
+        val target = playback?.item ?: current
         val save = !later
         later = save
         scope.launch { if (save) library.put(ItemList.LATER, listOf(target)) else library.remove(ItemList.LATER, target) }
@@ -324,7 +458,7 @@ fun WatchScreen(
     BackHandler(active && layout.tablet && fullscreenChosen) { fullscreenChosen = false }
 
     val leaveMode by settings.leaveMode.collectAsState()
-    PlayerHousekeeping(player, (playback?.item ?: item).title, active, leaveMode, keys, onPlaying) {
+    PlayerHousekeeping(player, (playback?.item ?: current).title, active, leaveMode, keys, onPlaying) {
         if (tabletNow) fullscreenChosen = !fullscreenChosen
     }
 
@@ -358,31 +492,43 @@ fun WatchScreen(
                 modifier = Modifier.fillMaxSize(),
             )
             val message = error
+            val coming = upNext
             when {
+                // The small window has room for the picture only; the playlist moves on there all the same.
+                coming != null && !pip -> UpNextCard(
+                    coming, message,
+                    onPlayNow = { queue?.let { pick(it.index + 1) } },
+                    onCancel = cancelCountdown,
+                    onRetry = retry,
+                )
                 message != null -> Column(
                     Modifier.fillMaxSize().background(Color.Black).padding(24.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { attempt++ }) { Text("다시 시도") }
+                    TextButton(onClick = retry) { Text("다시 시도") }
                 }
                 playback == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             }
         }
     }
+    val autoplay by settings.autoplay.collectAsState()
+    val playlistBar: @Composable () -> Unit = {
+        if (queue != null) PlaylistBar(queue, autoplay, onAutoplay = settings::setAutoplay, onPick = pick)
+    }
 
-    val shown = playback?.item ?: item
+    val shown = playback?.item ?: current
     val libraryChanges by library.changes.collectAsState()
     val channel = shown.channel
     val subscribed by produceState<Boolean?>(null, libraryChanges, channel.id) {
         value = if (channel.id.isEmpty()) null else library.isSubscribed(channel)
     }
     val toggleSubscribed: () -> Unit = {
-        val now = subscribed
+        val was = subscribed
         scope.launch {
-            if (now == true) library.unsubscribe(channel)
-            else if (now == false) { library.subscribe(listOf(channel)); onSubscribed(channel) }
+            if (was == true) library.unsubscribe(channel)
+            else if (was == false) { library.subscribe(listOf(channel)); onSubscribed(channel) }
         }
     }
     // A live broadcast has no file to save.
@@ -411,11 +557,16 @@ fun WatchScreen(
                 }
                 Header(shown, playback, source, { source = it }, qualityMenu, seekTo, openLink, chapters, chapterIndex, onChannel, subscribed, toggleSubscribed, later, toggleLater, downloadOptions, position = { player.currentPosition }) { onDownload(shown, it) }
             }
-            if (shown.kind == ItemKind.LIVE) Chat(platform, shown, translator, settings, Modifier.weight(1f).fillMaxHeight()) {}
-            else Comments(platform, shown, translator, settings, Modifier.weight(1f).fillMaxHeight(), onSeek = seekTo, onLink = openLink) {}
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                playlistBar()
+                if (shown.kind == ItemKind.LIVE) Chat(platform, shown, translator, settings, Modifier.fillMaxWidth().weight(1f)) {}
+                else Comments(platform, shown, translator, settings, Modifier.fillMaxWidth().weight(1f), onSeek = seekTo, onLink = openLink) {}
+            }
         }
         else -> Column(Modifier.fillMaxSize()) {
             playerBox(Modifier.statusBarsPadding().fillMaxWidth().aspectRatio(16f / 9f))
+            // Stays under the player while the description and comments scroll.
+            playlistBar()
             val header: @Composable () -> Unit = {
                 Header(shown, playback, source, { source = it }, qualityMenu, seekTo, openLink, chapters, chapterIndex, onChannel, subscribed, toggleSubscribed, later, toggleLater, downloadOptions, position = { player.currentPosition }) { onDownload(shown, it) }
                 HorizontalDivider()
