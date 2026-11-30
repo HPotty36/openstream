@@ -166,9 +166,6 @@ private fun mediaSource(source: Source): MediaSource {
     }
 }
 
-/** How long the next video of a playlist waits before it plays by itself. */
-private const val COUNTDOWN_SECONDS = 5
-
 /** A video to put in the player; [startAt] wins over where it was left. */
 private data class Load(val item: StreamItem, val startAt: Long?)
 
@@ -182,6 +179,8 @@ private class NowPlaying {
     var segments: List<SkipSegment> = emptyList()
     /** The current video reached the point of playing; an error after that is a stall, not a video that cannot play. */
     var started = false
+    /** Videos of the playlist in a row that could not play; one that plays resets it. */
+    var failures = 0
     var countdown: Job? = null
 }
 
@@ -239,7 +238,8 @@ fun WatchScreen(
     var upNext by remember { mutableStateOf<UpNext?>(null) }
     val now = remember { NowPlaying() }
     val loads = remember { Mailbox<Load>(Mailbox.CONFLATED) }
-    val ends = remember { Mailbox<Unit>(Mailbox.CONFLATED) }
+    // True when the video could not play, false when it played to its end.
+    val ends = remember { Mailbox<Boolean>(Mailbox.CONFLATED) }
     val saveProgress by rememberUpdatedState(onProgress)
     val savePlaylistProgress by rememberUpdatedState(onPlaylistProgress)
     val activeNow by rememberUpdatedState(active)
@@ -262,12 +262,15 @@ fun WatchScreen(
             override fun onPlayerError(e: PlaybackException) {
                 error = "재생하지 못했습니다 (${e.errorCodeName})."
                 // A video in a playlist that never got going is passed over; one that stops partway waits for a retry.
-                if (queue != null && !now.started) ends.trySend(Unit)
+                if (queue != null && !now.started) ends.trySend(true)
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) now.started = true
-                if (state == Player.STATE_ENDED) ends.trySend(Unit)
+                if (state == Player.STATE_READY) {
+                    now.started = true
+                    now.failures = 0
+                }
+                if (state == Player.STATE_ENDED) ends.trySend(false)
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -305,7 +308,7 @@ fun WatchScreen(
     // A video that cannot be played at all counts as over, so a playlist can go past it.
     fun failed(message: String) {
         error = message
-        if (queue != null) ends.trySend(Unit)
+        if (queue != null) ends.trySend(true)
     }
 
     suspend fun open(load: Load) {
@@ -380,8 +383,9 @@ fun WatchScreen(
     // The end of a video in a playlist: the next one comes up, by itself unless autoplay is off.
     LaunchedEffect(Unit) {
         while (true) {
-            ends.receive()
+            val failedToPlay = ends.receive()
             val playing = queue ?: continue
+            if (failedToPlay) now.failures++
             val index = playing.index
             val next = playing.itemAt(index + 1)
             // The next page did not load: that is not the end of the playlist, and the bar's next button can try again.
@@ -390,14 +394,11 @@ fun WatchScreen(
                 error = pageFailed
                 continue
             }
-            if (next == null) {
-                savePlaylistProgress(playing.playlist, PlaylistProgress(current.id, index, finished = true))
-                upNext = UpNext.End
-                continue
-            }
-            savePlaylistProgress(playing.playlist, PlaylistProgress(next.id, index + 1))
             // Not while another screen covers this one: it waits there with the button instead.
-            if (settings.autoplay.value && activeNow) {
+            val step = endStep(index, current, next, failedToPlay, now.failures, settings.autoplay.value && activeNow)
+            step.progress?.let { savePlaylistProgress(playing.playlist, it) }
+            upNext = step.upNext
+            if (step.countdown && next != null) {
                 between.acquire(60_000)
                 now.countdown = scope.launch {
                     for (left in COUNTDOWN_SECONDS downTo 1) {
@@ -407,8 +408,6 @@ fun WatchScreen(
                     now.countdown = null
                     advance(index + 1)
                 }
-            } else {
-                upNext = UpNext.Next(next, null)
             }
         }
     }
