@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +22,7 @@ enum class ItemList(val id: String) { FEED("feed"), HISTORY("history"), LATER("l
  * Everything an account would otherwise hold, kept on the device: subscriptions, the feed built
  * from them, what was watched and how far, and the videos saved for later.
  */
-class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper(context, name, null, 1) {
+class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper(context, name, null, 2) {
     private val _changes = MutableStateFlow(0)
     /** Goes up after every write; screens read their lists again when it does. */
     val changes: StateFlow<Int> = _changes
@@ -42,9 +43,28 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
                 PRIMARY KEY(list, platform, item_id))""",
         )
         db.execSQL("CREATE INDEX items_sort ON items(list, sort_at)")
+        createPlaylists(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    // Version 2 adds the playlists and nothing else; what an older version kept stays as it is.
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createPlaylists(db)
+    }
+
+    /**
+     * A row for every playlist played or saved: [saved] marks the ones in the library; item_id, item_index
+     * and finished are how far it was watched (see [PlaylistProgress]).
+     */
+    private fun createPlaylists(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE playlists(
+                platform TEXT NOT NULL, playlist_id TEXT NOT NULL, title TEXT NOT NULL,
+                channel_id TEXT NOT NULL, channel_name TEXT NOT NULL, channel_avatar TEXT, thumb TEXT, video_count INTEGER,
+                saved INTEGER NOT NULL DEFAULT 0, saved_at INTEGER,
+                item_id TEXT, item_index INTEGER, finished INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL, PRIMARY KEY(platform, playlist_id))""",
+        )
+    }
 
     private suspend fun <T> read(block: (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) { block(readableDatabase) }
 
@@ -150,6 +170,91 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
     suspend fun position(item: StreamItem): Long = read { db ->
         db.rawQuery("SELECT position_ms FROM items WHERE list='history' AND platform=? AND item_id=?", arrayOf(item.platform.id, item.id))
             .use { if (it.moveToFirst()) it.getLong(0) else 0L }
+    }
+
+    /** Where each of [items] was left, by item id; ones never watched are missing. */
+    suspend fun positions(items: List<StreamItem>): Map<String, Long> = read { db ->
+        val platform = items.firstOrNull()?.platform ?: return@read emptyMap()
+        val wanted = items.map { it.id }.toSet()
+        db.rawQuery("SELECT item_id, position_ms FROM items WHERE list='history' AND platform=?", arrayOf(platform.id)).use { c ->
+            buildMap { while (c.moveToNext()) if (c.getString(0) in wanted) put(c.getString(0), c.getLong(1)) }
+        }
+    }
+
+    private val Playlist.key get() = arrayOf(platform.id, id)
+
+    // SQLite on Android 8 has no upsert, so a row is made when missing and then brought up to date.
+    private fun keepPlaylist(db: SQLiteDatabase, playlist: Playlist, extra: ContentValues.() -> Unit = {}) {
+        val values = ContentValues().apply {
+            put("title", playlist.title)
+            put("channel_id", playlist.channel.id)
+            put("channel_name", playlist.channel.name)
+            put("channel_avatar", playlist.channel.avatarUrl)
+            put("thumb", playlist.thumbnailUrl)
+            put("video_count", playlist.videoCount)
+            put("updated_at", System.currentTimeMillis())
+            extra()
+        }
+        val row = ContentValues(values).apply {
+            put("platform", playlist.platform.id)
+            put("playlist_id", playlist.id)
+        }
+        db.insertWithOnConflict("playlists", null, row, SQLiteDatabase.CONFLICT_IGNORE)
+        db.update("playlists", values, "platform=? AND playlist_id=?", playlist.key)
+    }
+
+    suspend fun savePlaylist(playlist: Playlist, saved: Boolean) = write { db ->
+        keepPlaylist(db, playlist) {
+            put("saved", if (saved) 1 else 0)
+            if (saved) put("saved_at", System.currentTimeMillis())
+        }
+    }
+
+    suspend fun isPlaylistSaved(playlist: Playlist): Boolean = read { db ->
+        db.rawQuery("SELECT 1 FROM playlists WHERE platform=? AND playlist_id=? AND saved=1", playlist.key).use { it.moveToFirst() }
+    }
+
+    /** The saved playlists, the most recently saved first. */
+    suspend fun savedPlaylists(): List<SavedPlaylist> = read { db ->
+        db.rawQuery("SELECT * FROM playlists WHERE saved=1 ORDER BY saved_at DESC", null).use { c ->
+            buildList { while (c.moveToNext()) add(SavedPlaylist(playlist(c), progress(c))) }
+        }
+    }
+
+    suspend fun playlistProgress(playlist: Playlist): PlaylistProgress? = read { db ->
+        db.rawQuery("SELECT * FROM playlists WHERE platform=? AND playlist_id=?", playlist.key).use { if (it.moveToFirst()) progress(it) else null }
+    }
+
+    suspend fun setPlaylistProgress(playlist: Playlist, progress: PlaylistProgress) = write { db ->
+        keepPlaylist(db, playlist) {
+            put("item_id", progress.itemId)
+            put("item_index", progress.index)
+            put("finished", if (progress.finished) 1 else 0)
+        }
+    }
+
+    /** Brings a known playlist's title, picture and count up to date; one never played or saved is left out. */
+    suspend fun updatePlaylist(playlist: Playlist) = write { db ->
+        val known = db.rawQuery("SELECT 1 FROM playlists WHERE platform=? AND playlist_id=?", playlist.key).use { it.moveToFirst() }
+        if (known) keepPlaylist(db, playlist)
+    }
+
+    private fun playlist(c: Cursor): Playlist {
+        fun text(name: String): String? = c.getColumnIndexOrThrow(name).let { if (c.isNull(it)) null else c.getString(it) }
+        val platform = platform(text("platform")!!)
+        return Playlist(
+            platform = platform,
+            id = text("playlist_id")!!,
+            title = text("title")!!,
+            channel = Channel(platform, text("channel_id")!!, text("channel_name")!!, text("channel_avatar")),
+            thumbnailUrl = text("thumb"),
+            videoCount = c.getColumnIndexOrThrow("video_count").let { if (c.isNull(it)) null else c.getInt(it) },
+        )
+    }
+
+    private fun progress(c: Cursor): PlaylistProgress? {
+        val item = c.getColumnIndexOrThrow("item_id").let { if (c.isNull(it)) null else c.getString(it) } ?: return null
+        return PlaylistProgress(item, c.getInt(c.getColumnIndexOrThrow("item_index")), c.getInt(c.getColumnIndexOrThrow("finished")) == 1)
     }
 
     /** Newest first. [shorts]: null for everything, otherwise only shorts or only the rest. */

@@ -68,6 +68,11 @@ fun rememberImporter(library: Library, onImported: () -> Unit): Importer {
                 // Oldest first, so the newest entry of the backup ends up on top again.
                 if (imported.later.isNotEmpty()) library.put(ItemList.LATER, imported.later.reversed())
                 if (imported.history.isNotEmpty()) library.put(ItemList.HISTORY, imported.history.reversed())
+                // Oldest saved first here too, so the order of the library comes back as it was.
+                imported.playlists.reversed().forEach { (playlist, progress) ->
+                    library.savePlaylist(playlist, saved = true)
+                    if (progress != null) library.setPlaylistProgress(playlist, progress)
+                }
                 onImported()
                 val already = imported.subscriptions.size - added
                 when {

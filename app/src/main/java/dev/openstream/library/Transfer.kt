@@ -3,6 +3,7 @@ package dev.openstream.library
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -27,6 +29,7 @@ data class Imported(
     val subscriptions: List<Channel>,
     val later: List<StreamItem> = emptyList(),
     val history: List<StreamItem> = emptyList(),
+    val playlists: List<SavedPlaylist> = emptyList(),
 )
 
 class ImportException(message: String) : Exception(message)
@@ -86,10 +89,11 @@ fun readImport(input: InputStream, readDatabase: (ByteArray) -> List<Channel>): 
     val channels = found.flatMap { it.subscriptions }.distinctBy { it.platform to it.id }
     val later = found.flatMap { it.later }
     val history = found.flatMap { it.history }
-    if (channels.isEmpty() && later.isEmpty() && history.isEmpty()) {
+    val playlists = found.flatMap { it.playlists }
+    if (channels.isEmpty() && later.isEmpty() && history.isEmpty() && playlists.isEmpty()) {
         throw ImportException("zip 파일 안에서 구독 목록을 찾지 못했습니다.")
     }
-    return Imported(channels, later, history)
+    return Imported(channels, later, history, playlists)
 }
 
 /** The whole entry, or null when it is larger than [limit]. */
@@ -142,13 +146,52 @@ private fun parseNewPipe(root: JsonObject): List<Channel> {
     }
 }
 
-fun backupJson(subscriptions: List<Channel>, later: List<StreamItem>, history: List<StreamItem>): String = buildJsonObject {
+fun backupJson(
+    subscriptions: List<Channel>,
+    later: List<StreamItem>,
+    history: List<StreamItem>,
+    playlists: List<SavedPlaylist> = emptyList(),
+): String = buildJsonObject {
     put("app", "openstream")
     put("version", 1)
     put("subscriptions", buildJsonArray { subscriptions.forEach { add(channelJson(it)) } })
     put("later", buildJsonArray { later.forEach { add(itemJson(it)) } })
     put("history", buildJsonArray { history.forEach { add(itemJson(it)) } })
+    put("playlists", buildJsonArray { playlists.forEach { add(playlistJson(it)) } })
 }.toString()
+
+private fun playlistJson(saved: SavedPlaylist) = buildJsonObject {
+    val playlist = saved.playlist
+    put("platform", playlist.platform.id)
+    put("id", playlist.id)
+    put("title", playlist.title)
+    put("channel", channelJson(playlist.channel))
+    playlist.thumbnailUrl?.let { put("thumb", it) }
+    playlist.videoCount?.let { put("count", it) }
+    saved.progress?.let { progress ->
+        put("progress", buildJsonObject {
+            put("item", progress.itemId)
+            put("index", progress.index)
+            put("finished", progress.finished)
+        })
+    }
+}
+
+private fun playlistOf(json: JsonObject): SavedPlaylist? {
+    val playlist = Playlist(
+        platform = platformOf(json.text("platform")) ?: return null,
+        id = json.text("id") ?: return null,
+        title = json.text("title").orEmpty(),
+        channel = channelOf(json["channel"] as? JsonObject) ?: return null,
+        thumbnailUrl = json.text("thumb"),
+        videoCount = (json["count"] as? JsonPrimitive)?.intOrNull,
+    )
+    val progress = (json["progress"] as? JsonObject)?.let { p ->
+        val item = p.text("item") ?: return@let null
+        PlaylistProgress(item, (p["index"] as? JsonPrimitive)?.intOrNull ?: 0, (p["finished"] as? JsonPrimitive)?.booleanOrNull == true)
+    }
+    return SavedPlaylist(playlist, progress)
+}
 
 private fun channelJson(channel: Channel) = buildJsonObject {
     put("platform", channel.platform.id)
@@ -197,5 +240,6 @@ private fun parseBackup(root: JsonObject): Imported {
         subscriptions = objects("subscriptions").mapNotNull(::channelOf),
         later = objects("later").mapNotNull(::itemOf),
         history = objects("history").mapNotNull(::itemOf),
+        playlists = objects("playlists").mapNotNull(::playlistOf),
     )
 }

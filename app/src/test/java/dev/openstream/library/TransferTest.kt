@@ -3,6 +3,7 @@ package dev.openstream.library
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -10,6 +11,20 @@ import org.junit.Test
 
 class TransferTest {
     private val nasa = "https://www.youtube.com/channel/UCLA_DiR1FfKNvjuUpBHmylQ"
+
+    @Test fun backupKeepsPlaylists() {
+        val channel = Channel(PlatformId.CHZZK, "0dad8baf12a436f722faa8e5001c5011", "따효니", "https://avatar")
+        val saved = listOf(
+            SavedPlaylist(Playlist(PlatformId.CHZZK, "playlist:943", "2026 치지직컵", channel, "https://t", 25), PlaylistProgress("video:2", 3)),
+            SavedPlaylist(Playlist(PlatformId.CHZZK, "playlist:529", "마인크래프트", channel), PlaylistProgress("video:9", 30, finished = true)),
+            SavedPlaylist(Playlist(PlatformId.CHZZK, "playlist:505", "림월드", channel, null, 28), null),
+        )
+        assertEquals(saved, parseImport(backupJson(emptyList(), emptyList(), emptyList(), saved)).playlists)
+    }
+
+    @Test fun olderBackupHasNoPlaylists() {
+        assertEquals(emptyList<SavedPlaylist>(), parseImport("""{"app":"openstream","version":1,"subscriptions":[]}""").playlists)
+    }
 
     @Test fun readsTakeoutCsvWhateverTheHeaderLanguage() {
         val csv = "﻿채널 ID,채널 URL,채널 제목\n" +

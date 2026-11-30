@@ -44,7 +44,9 @@ fun DataSection(library: Library, onImported: () -> Unit) {
         scope.launch {
             saveFailed = false
             saved = try {
-                val json = backupJson(library.subscriptions(), library.items(ItemList.LATER), library.items(ItemList.HISTORY))
+                val json = backupJson(
+                    library.subscriptions(), library.items(ItemList.LATER), library.items(ItemList.HISTORY), library.savedPlaylists(),
+                )
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 } ?: throw ImportException("파일을 만들 수 없습니다.")
@@ -67,7 +69,7 @@ fun DataSection(library: Library, onImported: () -> Unit) {
     )
     Task(
         title = "백업 내보내기",
-        note = "구독·나중에 보기·시청 기록을 파일 하나로 저장합니다. API 키는 빠집니다.",
+        note = "구독·나중에 보기·시청 기록·재생목록을 파일 하나로 저장합니다. API 키는 빠집니다.",
         button = "파일로 저장",
         enabled = true,
         result = saved,
