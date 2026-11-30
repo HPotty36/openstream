@@ -43,7 +43,7 @@ Uploads from the channels you subscribed to, newest first. No recommendations, n
 | **CHZZK** | ✓ | replays | ✓ | live chat | replays |
 | **Twitch** | ✓ | past broadcasts | ✓ | live chat | — |
 
-All three are read without an account. Videos that need a login (age verification, memberships) do not play. Twitch past broadcasts are blocked in South Korea.
+All three are read without an account. Videos that need a login (age verification, memberships) do not play. Twitch past broadcasts are blocked in South Korea; a channel's videos tab says so, with how many are hidden.
 
 ### Translation
 With an Anthropic API key, video titles and channel names that are neither Korean nor English show up in Korean from the start, with a button to see the original. Comments, video descriptions and channel descriptions get a translate button, and live chat is translated as it arrives while translation is on. Korean text is left alone. Translated titles are kept on the device and not sent again.
@@ -54,6 +54,7 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 - **Sound only** with the screen off or another app in front
 - **SponsorBlock** skips sponsor segments on YouTube
 - **Resume** from where you stopped
+- **Playlists**: YouTube and CHZZK channel pages have a playlists tab. Played as a playlist, the next video starts five seconds after one ends; a bar under the video turns autoplay off or jumps to another video. Each playlist remembers how far you got, and saved ones collect in the library
 - **Timestamps**: a time like "12:34" in the description or a comment jumps there
 - **Chapters**: YouTube chapters are marked on the seek bar, the current one is named under the video, and tapping it opens a list to jump from
 - **Links** in descriptions, comments and channel descriptions open YouTube, CHZZK and Twitch videos and channels inside the app; a link with a time starts there (or seeks there, on the video you're watching), anything else opens in the browser
@@ -71,7 +72,7 @@ Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscrip
 - **Notifications** for new uploads and streams going live, checked every 30 minutes; off by default
 - **Sharing** from the video screen, the channel screen, or a long press in any list sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv); videos and replays can be shared from the moment you're at
 - **Themes**: system, light, dark (pure black)
-- **Backup** of subscriptions, watch later and history to one file
+- **Backup** of subscriptions, watch later, history and saved playlists to one file
 
 ## Turning translation on
 
