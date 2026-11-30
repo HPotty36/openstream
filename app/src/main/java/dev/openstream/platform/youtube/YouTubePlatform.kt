@@ -12,6 +12,9 @@ import dev.openstream.platform.ItemKind
 import dev.openstream.platform.Page
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playback
+import dev.openstream.platform.Playlist
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import dev.openstream.platform.SearchResult
 import dev.openstream.platform.Source
 import dev.openstream.platform.SourceType
@@ -145,6 +148,50 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
             }
             Page(mapped, token(next))
         }
+
+    override val hasPlaylists = true
+
+    override suspend fun channelPlaylists(channelId: String, page: String?): Page<Playlist> = withContext(Dispatchers.IO) {
+        val info = channelInfo(channelId)
+        val handler = info.tabs.firstOrNull { ChannelTabs.PLAYLISTS in it.contentFilters } ?: return@withContext Page(emptyList())
+        val extractor = service.getChannelTabExtractor(handler).inKorean()
+        val (items, next) = if (page == null) {
+            extractor.fetchPage()
+            ChannelTabInfo.getInfo(extractor).let { it.relatedItems to it.nextPage }
+        } else {
+            extractor.getPage(page(page)).let { it.items to it.nextPage }
+        }
+        val channel = Channel(id, info.url, info.name, info.avatars.best())
+        val playlists = items.filterIsInstance<PlaylistInfoItem>().map {
+            Playlist(id, it.url, it.name, channel, it.thumbnails.best(), it.streamCount.takeIf { count -> count >= 0 }?.toInt())
+        }
+        Page(playlists, token(next))
+    }
+
+    private val playlists = ConcurrentHashMap<String, PlaylistInfo>()
+
+    // The first page comes with the playlist's own details, so one answer serves both.
+    private fun playlistInfo(url: String): PlaylistInfo =
+        playlists.getOrPut(url) { PlaylistInfo.getInfo(service.getPlaylistExtractor(url).inKorean().also { it.fetchPage() }) }
+
+    override suspend fun playlist(playlist: Playlist): Playlist = withContext(Dispatchers.IO) {
+        playlists.remove(playlist.id)
+        val info = playlistInfo(playlist.id)
+        playlist.copy(
+            title = info.name ?: playlist.title,
+            thumbnailUrl = info.thumbnails.best() ?: playlist.thumbnailUrl,
+            videoCount = info.streamCount.takeIf { it >= 0 }?.toInt() ?: playlist.videoCount,
+        )
+    }
+
+    override suspend fun playlistItems(playlist: Playlist, page: String?): Page<StreamItem> = withContext(Dispatchers.IO) {
+        val (items, next) = if (page == null) {
+            playlistInfo(playlist.id).let { it.relatedItems to it.nextPage }
+        } else {
+            service.getPlaylistExtractor(playlist.id).inKorean().getPage(page(page)).let { it.items to it.nextPage }
+        }
+        Page(items.filterIsInstance<StreamInfoItem>().map { it.toItem() }, token(next))
+    }
 
     /** From the channel's RSS feed: one small request, where the channel page takes several large ones. */
     override suspend fun latest(channel: Channel): List<StreamItem> = withContext(Dispatchers.IO) {

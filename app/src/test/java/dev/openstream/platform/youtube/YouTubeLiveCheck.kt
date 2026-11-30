@@ -37,6 +37,28 @@ class YouTubeLiveCheck {
         assertTrue(got != null)
     }
 
+    @Test fun playlists() = runBlocking {
+        val youtube = YouTubePlatform(client)
+        val channel = youtube.search("침착맨").items.filterIsInstance<SearchResult.OfChannel>().first().channel
+        val playlists = youtube.channelPlaylists(channel.id)
+        val ascii = Regex("[^\\x20-\\x7E]")
+        println("LIVE yt playlists of ${channel.id}: ${playlists.items.size} next=${playlists.next != null} first=${playlists.items.firstOrNull()}".replace(ascii, "?"))
+        assertTrue(playlists.items.isNotEmpty())
+        assertTrue(playlists.items.all { it.id.startsWith("https://www.youtube.com/playlist?list=") })
+        // The largest one, so a second page is likely.
+        val big = playlists.items.maxBy { it.videoCount ?: 0 }
+        val fresh = youtube.playlist(big)
+        val first = youtube.playlistItems(big)
+        println("LIVE yt playlist ${big.id}: count=${big.videoCount} fresh=${fresh.videoCount} page1=${first.items.size} next=${first.next != null}")
+        assertTrue(first.items.isNotEmpty())
+        if (first.next != null) {
+            val second = youtube.playlistItems(big, first.next)
+            println("LIVE yt playlist page2=${second.items.size}")
+            assertTrue(second.items.isNotEmpty())
+            assertTrue(second.items.none { item -> first.items.any { it.id == item.id } })
+        }
+    }
+
     @Test fun searchChannelPlaybackComments() = runBlocking {
         val youtube = YouTubePlatform(client)
 
