@@ -61,4 +61,20 @@ class ChzzkLiveCheck {
         println("LIVE chzzk busy chat: ${chat.map { list -> list?.map { "${it.author}: ${it.text.take(20)}" } }}")
         assertTrue(chat.getOrNull()?.size == 3)
     }
+
+    // A channel known to keep playlists of its replays.
+    @Test fun playlists() = runBlocking {
+        val chzzk = ChzzkPlatform(client)
+        val channel = chzzk.search("따효니").items.filterIsInstance<SearchResult.OfChannel>().first().channel
+        val playlists = chzzk.channelPlaylists(channel.id)
+        println("LIVE chzzk playlists of '${channel.name}': ${playlists.items.size} next=${playlists.next} first=${playlists.items.firstOrNull()}")
+        assertTrue(playlists.items.isNotEmpty())
+        val first = playlists.items.first()
+        val videos = chzzk.playlistItems(first)
+        println("LIVE chzzk playlist '${first.title}': count=${first.videoCount} videos=${videos.items.size} first='${videos.items.firstOrNull()?.title}'")
+        assertTrue(videos.items.size == first.videoCount)
+        val fresh = chzzk.playlist(first)
+        println("LIVE chzzk playlist refreshed: $fresh")
+        assertTrue(fresh.title.isNotBlank())
+    }
 }

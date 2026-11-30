@@ -12,6 +12,7 @@ import dev.openstream.platform.Page
 import dev.openstream.platform.PlatformException
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playback
+import dev.openstream.platform.Playlist
 import dev.openstream.platform.SearchResult
 import dev.openstream.platform.Source
 import dev.openstream.platform.SourceType
@@ -58,6 +59,49 @@ private fun JsonObject.child(key: String): JsonObject? = this[key] as? JsonObjec
 private fun JsonObject.list(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
 
 private val EMOJI = Regex("\\{:([^:{}\\s]+):\\}")
+
+/** One page of a channel's playlists, from `/v1/channels/{id}/playlists`. A playlist is "playlist:<seq>". */
+internal fun chzzkPlaylists(content: JsonObject, channel: Channel, page: Int): Page<Playlist> {
+    val pages = (content["totalPages"] as? JsonPrimitive)?.intOrNull ?: 0
+    val playlists = content.list("data").mapNotNull { entry ->
+        val seq = entry.long("playlistSeq") ?: return@mapNotNull null
+        Playlist(
+            platform = PlatformId.CHZZK,
+            id = "playlist:$seq",
+            title = entry.text("name").orEmpty(),
+            channel = channel,
+            thumbnailUrl = entry.text("thumbnailImageUrl"),
+            videoCount = (entry["videoCount"] as? JsonPrimitive)?.intOrNull,
+        )
+    }
+    return Page(playlists, if (page + 1 < pages) (page + 1).toString() else null)
+}
+
+/** Every video of a playlist, from `/v1/playlists/{seq}`, which names no channel: they are all [channel]'s. */
+internal fun chzzkPlaylistItems(content: JsonObject, channel: Channel): List<StreamItem> =
+    content.list("videos").mapNotNull { video ->
+        val number = video.long("videoNo") ?: return@mapNotNull null
+        StreamItem(
+            platform = PlatformId.CHZZK,
+            id = "video:$number",
+            kind = ItemKind.VIDEO,
+            title = video.text("videoTitle").orEmpty(),
+            channel = channel,
+            thumbnailUrl = video.text("thumbnailImageUrl"),
+            durationSeconds = video.long("duration"),
+            // Seoul time, written out; the replay's own page has it as a number, this list does not.
+            publishedAt = video.text("publishDate")?.let {
+                runCatching { LocalDateTime.parse(it, OPEN_DATE).atZone(SEOUL).toInstant().toEpochMilli() }.getOrNull()
+            },
+        )
+    }
+
+/** [playlist] with the name and count the detail has now; the list's picture is its first video's. */
+internal fun chzzkPlaylistOf(content: JsonObject, playlist: Playlist): Playlist = playlist.copy(
+    title = content.text("name") ?: playlist.title,
+    videoCount = (content["videoCount"] as? JsonPrimitive)?.intOrNull ?: playlist.videoCount,
+    thumbnailUrl = content.list("videos").firstOrNull()?.text("thumbnailImageUrl") ?: playlist.thumbnailUrl,
+)
 
 /**
  * A chat line as CHZZK sends it: emojis are written `{:name:}` in [msg], and [extras], a JSON string, maps
@@ -186,6 +230,25 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
                 ChannelTab.SHORTS -> Page(emptyList())
             }
         }
+
+    override val hasPlaylists = true
+
+    override suspend fun channelPlaylists(channelId: String, page: String?): Page<Playlist> = withContext(Dispatchers.IO) {
+        val channel = channelOf(get("$API/v1/channels/$channelId"))
+        val number = page?.toIntOrNull() ?: 0
+        chzzkPlaylists(get("$API/v1/channels/$channelId/playlists?page=$number&size=20"), channel, number)
+    }
+
+    private fun playlistDetail(playlist: Playlist): JsonObject = get("$API/v1/playlists/${playlist.id.removePrefix("playlist:")}")
+
+    override suspend fun playlist(playlist: Playlist): Playlist = withContext(Dispatchers.IO) {
+        chzzkPlaylistOf(playlistDetail(playlist), playlist)
+    }
+
+    // One answer carries every video of the playlist, so there is never a second page.
+    override suspend fun playlistItems(playlist: Playlist, page: String?): Page<StreamItem> = withContext(Dispatchers.IO) {
+        Page(chzzkPlaylistItems(playlistDetail(playlist), playlist.channel))
+    }
 
     /** The broadcast that is on right now, when there is one, and the newest replays. */
     override suspend fun latest(channel: Channel): List<StreamItem> = withContext(Dispatchers.IO) {
