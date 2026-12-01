@@ -5,6 +5,7 @@ import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
+import dev.openstream.subtitles.GlossaryEntry
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -30,6 +31,7 @@ data class Imported(
     val later: List<StreamItem> = emptyList(),
     val history: List<StreamItem> = emptyList(),
     val playlists: List<SavedPlaylist> = emptyList(),
+    val glossary: List<GlossaryEntry> = emptyList(),
 )
 
 class ImportException(message: String) : Exception(message)
@@ -90,10 +92,11 @@ fun readImport(input: InputStream, readDatabase: (ByteArray) -> List<Channel>): 
     val later = found.flatMap { it.later }
     val history = found.flatMap { it.history }
     val playlists = found.flatMap { it.playlists }
-    if (channels.isEmpty() && later.isEmpty() && history.isEmpty() && playlists.isEmpty()) {
+    val glossary = found.flatMap { it.glossary }.distinctBy { it.ja }
+    if (channels.isEmpty() && later.isEmpty() && history.isEmpty() && playlists.isEmpty() && glossary.isEmpty()) {
         throw ImportException("zip 파일 안에서 구독 목록을 찾지 못했습니다.")
     }
-    return Imported(channels, later, history, playlists)
+    return Imported(channels, later, history, playlists, glossary)
 }
 
 /** The whole entry, or null when it is larger than [limit]. */
@@ -151,6 +154,7 @@ fun backupJson(
     later: List<StreamItem>,
     history: List<StreamItem>,
     playlists: List<SavedPlaylist> = emptyList(),
+    glossary: List<GlossaryEntry> = emptyList(),
 ): String = buildJsonObject {
     put("app", "openstream")
     put("version", 1)
@@ -158,7 +162,16 @@ fun backupJson(
     put("later", buildJsonArray { later.forEach { add(itemJson(it)) } })
     put("history", buildJsonArray { history.forEach { add(itemJson(it)) } })
     put("playlists", buildJsonArray { playlists.forEach { add(playlistJson(it)) } })
+    put("glossary", buildJsonArray {
+        glossary.forEach { add(buildJsonObject { put("ja", it.ja); put("ko", it.ko); put("note", it.note) }) }
+    })
 }.toString()
+
+private fun glossaryOf(json: JsonObject): GlossaryEntry? {
+    val ja = json.text("ja")?.takeIf { it.isNotBlank() } ?: return null
+    val ko = json.text("ko")?.takeIf { it.isNotBlank() } ?: return null
+    return GlossaryEntry(ja, ko, json.text("note").orEmpty())
+}
 
 private fun playlistJson(saved: SavedPlaylist) = buildJsonObject {
     val playlist = saved.playlist
@@ -241,5 +254,6 @@ private fun parseBackup(root: JsonObject): Imported {
         later = objects("later").mapNotNull(::itemOf),
         history = objects("history").mapNotNull(::itemOf),
         playlists = objects("playlists").mapNotNull(::playlistOf),
+        glossary = objects("glossary").mapNotNull(::glossaryOf),
     )
 }

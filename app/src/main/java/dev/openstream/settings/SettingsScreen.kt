@@ -1,5 +1,6 @@
 package dev.openstream.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -30,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.openstream.subtitles.ModelFiles
 
 private val THEME_LABELS = listOf(
     ThemeMode.SYSTEM to "시스템 설정",
@@ -51,6 +56,8 @@ fun SettingsScreen(
     /** Outlives the screen, so an update keeps downloading after the settings are left. */
     appScope: kotlinx.coroutines.CoroutineScope,
     onImported: () -> Unit,
+    models: ModelFiles,
+    onGlossary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -74,6 +81,10 @@ fun SettingsScreen(
         Spacer(Modifier.height(8.dp))
         Section("번역")
         ApiKey(settings)
+
+        Spacer(Modifier.height(8.dp))
+        Section("자막")
+        Subtitles(settings, models, onGlossary)
 
         Spacer(Modifier.height(8.dp))
         Section("콘텐츠")
@@ -177,6 +188,38 @@ private fun ApiKey(settings: AppSettings) {
         if (hint != null) "저장된 키 …$hint. 한국어·영어가 아닌 제목과 채널 이름은 화면에 나올 때, 댓글·채팅·설명은 번역을 누를 때 Anthropic으로 보냅니다."
         else "키를 저장하면 한국어·영어가 아닌 제목과 채널 이름은 번역해서 보여 주고, 댓글·채팅·설명에는 번역 버튼이 생깁니다.",
     )
+}
+
+/** The glossary, when the queue may run, and the speech model that takes up space. */
+@Composable
+private fun Subtitles(settings: AppSettings, models: ModelFiles, onGlossary: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onGlossary).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("용어집", Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val chargingOnly by settings.subtitlesChargingOnly.collectAsState()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("충전 중에만 자막 만들기")
+            Note("충전기에 연결되어 있을 때만 자막을 만듭니다.")
+        }
+        Switch(chargingOnly, { on ->
+            settings.setSubtitlesChargingOnly(on)
+            dev.openstream.captions.restartSubtitles(context, on)
+        })
+    }
+    var installed by remember { mutableStateOf(models.missing().isEmpty()) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("받아쓰기 모델")
+            Note(if (installed) "받음 · 약 160MB" else "받지 않음")
+        }
+        if (installed) TextButton(onClick = { models.delete(); installed = false }) { Text("지우기") }
+    }
 }
 
 /** The chosen one of several is filled light, the same way as the chips elsewhere in the app. */

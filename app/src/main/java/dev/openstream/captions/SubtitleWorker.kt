@@ -35,11 +35,20 @@ private const val CHANNEL = "subtitles"
 private const val PROGRESS_ID = 31
 
 /** Starts the queue, or adds a run after the one in progress so a newly queued video is not missed. */
-fun enqueueSubtitles(context: Context, chargingOnly: Boolean) {
+fun enqueueSubtitles(context: Context, chargingOnly: Boolean, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
     val request = OneTimeWorkRequestBuilder<SubtitleWorker>()
         .setConstraints(Constraints.Builder().setRequiresCharging(chargingOnly).build())
         .build()
-    WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    WorkManager.getInstance(context).enqueueUniqueWork(WORK, policy, request)
+}
+
+/**
+ * After the charging switch is turned. A run in progress goes on as it is; a run still waiting for the charger is
+ * replaced by one under the new condition, so it does not hold back the queue.
+ */
+fun restartSubtitles(context: Context, chargingOnly: Boolean) {
+    val jobs = (context.applicationContext as App).subtitleJobs
+    if (!jobs.busy() && jobs.next() != null) enqueueSubtitles(context, chargingOnly, ExistingWorkPolicy.REPLACE)
 }
 
 /** Works through the queue one video at a time, with a notification showing where it is. */

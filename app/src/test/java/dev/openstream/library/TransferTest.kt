@@ -5,6 +5,7 @@ import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
+import dev.openstream.subtitles.GlossaryEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -84,6 +85,27 @@ class TransferTest {
         val item = StreamItem(PlatformId.YOUTUBE, "https://www.youtube.com/watch?v=abc", ItemKind.SHORT, "제목", channel, "https://a/t.jpg", 61, 1700000000000)
         val back = parseImport(backupJson(listOf(channel), listOf(item), listOf(item)))
         assertEquals(Imported(listOf(channel), listOf(item), listOf(item)), back)
+    }
+
+    @Test fun backupKeepsGlossary() {
+        val g = listOf(GlossaryEntry("高橋遥人", "다카하시 하루토", "한신 투수"), GlossaryEntry("竹丸和幸", "다케마루 가즈유키"))
+        assertEquals(g, parseImport(backupJson(emptyList(), emptyList(), emptyList(), glossary = g)).glossary)
+    }
+
+    @Test fun olderBackupHasNoGlossary() {
+        assertEquals(emptyList<GlossaryEntry>(), parseImport("""{"app":"openstream","version":1,"subscriptions":[]}""").glossary)
+    }
+
+    @Test fun zippedBackupKeepsGlossary() {
+        val g = listOf(GlossaryEntry("高橋遥人", "다카하시 하루토"))
+        val zip = java.io.ByteArrayOutputStream().also { bytes ->
+            java.util.zip.ZipOutputStream(bytes).use {
+                it.putNextEntry(java.util.zip.ZipEntry("openstream-backup.json"))
+                it.write(backupJson(emptyList(), emptyList(), emptyList(), glossary = g).toByteArray())
+                it.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals(g, readImport(zip.inputStream()) { emptyList() }.glossary)
     }
 
     @Test fun refusesFilesItCannotUse() {

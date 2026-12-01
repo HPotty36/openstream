@@ -73,6 +73,7 @@ fun rememberImporter(library: Library, onImported: () -> Unit): Importer {
                     library.savePlaylist(playlist, saved = true)
                     if (progress != null) library.setPlaylistProgress(playlist, progress)
                 }
+                imported.glossary.forEach { library.putGlossary(it) }
                 onImported()
                 val already = imported.subscriptions.size - added
                 when {
