@@ -67,6 +67,16 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 ### Downloads
 Videos are saved to `Download/OpenStream` and play from the library. YouTube's separate video and audio streams are joined into one MP4 without re-encoding; CHZZK and VK hand over complete MP4s at the quality you pick.
 
+### Subtitles
+Korean subtitles for downloaded Japanese videos. **자막 만들기** on a video in the library's download list puts it in a queue that keeps running with the app closed.
+- **Transcription** on the phone with ReazonSpeech (sherpa-onnx). The speech model (about 160 MB) is downloaded once, the first time. On a OnePlus 8 an 8-minute video took about a minute and a 33-minute one about four.
+- **Translation** of the Japanese lines with Claude. Without an API key the video is transcribed and waits; saving a key carries on with the translation.
+- **Glossary** in **설정 → 자막 → 용어집**: Japanese and Korean spellings of names and words that come out wrong, used in transcription and translation. After a change, subtitles already made can be translated again without transcribing.
+- **SRT files**: videos the app downloaded get an `.srt` of the same name next to them, so other players pick it up too. Videos from elsewhere get subtitles inside the app, and **영상 폴더에도 저장** puts the `.srt` beside them.
+- **Other videos** open from **다른 영상 열기** in the download list or from another app's open and share menus, and can get subtitles the same way.
+- **Charging only**: a switch in the settings to make subtitles only while the phone charges.
+- Japanese only for now. Stretches where speech was probably missed are counted as "빠진 구간".
+
 ### Importing subscriptions
 Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscriptions only) as it is. NewPipe's json and zip exports and this app's own backup are read too.
 
@@ -75,14 +85,14 @@ Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscrip
 - **Notifications** for new uploads and streams going live, checked every 30 minutes; off by default
 - **Sharing** from the video screen, the channel screen, or a long press in any list sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv, vkvideo.ru); videos and replays can be shared from the moment you're at
 - **Themes**: system, light, dark (pure black)
-- **Backup** of subscriptions, watch later, history and saved playlists to one file
+- **Backup** of subscriptions, watch later, history, saved playlists and the glossary to one file
 
 ## Turning translation on
 
 1. Create an API key in the [Anthropic Console](https://console.anthropic.com).
 2. Save it under **Settings → 번역**.
 
-The key is encrypted with the Android Keystore and stays on the device; it is not written to backups. Only text being translated is sent to Anthropic: titles and channel names that are neither Korean nor English when they appear on screen, and comments, descriptions and chat when you translate them or turn chat translation on. Usage is billed to your Anthropic account.
+The key is encrypted with the Android Keystore and stays on the device; it is not written to backups. Only text being translated is sent to Anthropic: titles and channel names that are neither Korean nor English when they appear on screen, and comments, descriptions and chat when you translate them or turn chat translation on; for subtitles, the transcribed Japanese lines, never the video or its sound. Usage is billed to your Anthropic account.
 
 ## Building
 
