@@ -36,6 +36,13 @@ class TranslatorTest {
         assertEquals(listOf("안녕", "고마워 [진짜]"), parseTranslations("Here:\n[\"안녕\", \"고마워 [진짜]\"]", 2))
     }
 
+    // Seen on the phone: claude-haiku-5-5 answers with an empty thinking block before the text.
+    @Test fun readsTheTextAfterAThinkingBlock() {
+        val body = """{"content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"text","text":"[\"안녕\"]"}]}"""
+        assertEquals("""["안녕"]""", replyText(body))
+        assertEquals("""["a"]""", replyText("""{"content":[{"type":"text","text":"[\"a\"]"}]}"""))
+    }
+
     @Test fun subtitlePromptCarriesTheGlossary() {
         val prompt = subtitlePrompt(listOf(dev.openstream.subtitles.GlossaryEntry("高橋遥人", "다카하시 하루토", "한신 투수")))
         assertTrue(prompt.endsWith("Use these Korean spellings:\n高橋遥人 → 다카하시 하루토 (한신 투수)"))
