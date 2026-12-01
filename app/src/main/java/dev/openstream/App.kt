@@ -72,7 +72,7 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             extract = { uri, out, progress -> AudioExtractor(this).extract(Uri.parse(uri), out, progress) },
             engine = { hotwords -> ReazonSpeechEngine(models.dir, hotwords) },
             splitter = { SileroSplitter(models.file("silero_vad.onnx")) },
-            glossary = { emptyList() },
+            glossary = { library.glossary() },
             translate = if (settings.apiKeyBlocking() != null) translator::translateSubtitles else null,
             publish = subtitleFiles::publish,
         )
@@ -93,6 +93,20 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
                 pipeline.extractNow(job)
                 enqueueSubtitles(this@App, chargingOnly)
             }
+        }
+    }
+
+    /**
+     * Puts every finished job back in the queue to be translated again with the glossary as it is now. The transcript
+     * is kept, so only the translation runs, and the published SRT is written over.
+     */
+    fun retranslateSubtitles() {
+        scope.launch(Dispatchers.IO) {
+            subtitleJobs.jobs.value.values.filter { it.stage == Stage.DONE }.forEach {
+                File(subtitleJobs.dir(it.uri), "ko.srt").delete()
+                subtitleJobs.put(it.copy(stage = Stage.QUEUED, progress = 0f))
+            }
+            enqueueSubtitles(this@App, settings.subtitlesChargingOnly.value)
         }
     }
 

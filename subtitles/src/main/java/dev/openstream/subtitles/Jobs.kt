@@ -85,6 +85,9 @@ class JobStore(private val root: File) {
     @Synchronized fun release(uri: String) {
         held.remove(uri)
     }
+
+    /** True while something in this process is working on a job. */
+    @Synchronized fun busy(): Boolean = held.isNotEmpty()
 }
 
 private fun SubtitleJob.toJson(): String = buildJsonObject {

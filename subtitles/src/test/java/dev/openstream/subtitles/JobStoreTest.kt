@@ -30,10 +30,13 @@ class JobStoreTest {
         val store = JobStore(tmp())
         store.put(job("b", Stage.QUEUED, 3))
         store.put(job("c", Stage.EXTRACTING, 2))
+        assertFalse(store.busy())
         assertEquals(true, store.hold("c"))
         assertEquals(false, store.hold("c"))
+        assertEquals(true, store.busy())
         assertEquals("b", store.next()?.uri)
         store.release("c")
+        assertFalse(store.busy())
         assertEquals("c", store.next()?.uri)
     }
 

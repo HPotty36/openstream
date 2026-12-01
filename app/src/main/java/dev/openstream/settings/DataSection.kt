@@ -46,6 +46,7 @@ fun DataSection(library: Library, onImported: () -> Unit) {
             saved = try {
                 val json = backupJson(
                     library.subscriptions(), library.items(ItemList.LATER), library.items(ItemList.HISTORY), library.savedPlaylists(),
+                    library.glossary(),
                 )
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
@@ -69,7 +70,7 @@ fun DataSection(library: Library, onImported: () -> Unit) {
     )
     Task(
         title = "백업 내보내기",
-        note = "구독·나중에 보기·시청 기록·재생목록을 파일 하나로 저장합니다. API 키는 빠집니다.",
+        note = "구독·나중에 보기·시청 기록·재생목록·용어집을 파일 하나로 저장합니다. API 키는 빠집니다.",
         button = "파일로 저장",
         enabled = true,
         result = saved,

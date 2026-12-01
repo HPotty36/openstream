@@ -10,6 +10,7 @@ import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playlist
 import dev.openstream.platform.StreamItem
+import dev.openstream.subtitles.GlossaryEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +23,7 @@ enum class ItemList(val id: String) { FEED("feed"), HISTORY("history"), LATER("l
  * Everything an account would otherwise hold, kept on the device: subscriptions, the feed built
  * from them, what was watched and how far, and the videos saved for later.
  */
-class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper(context, name, null, 2) {
+class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper(context, name, null, 3) {
     private val _changes = MutableStateFlow(0)
     /** Goes up after every write; screens read their lists again when it does. */
     val changes: StateFlow<Int> = _changes
@@ -44,12 +45,40 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
         )
         db.execSQL("CREATE INDEX items_sort ON items(list, sort_at)")
         createPlaylists(db)
+        createGlossary(db)
     }
 
-    // Version 2 adds the playlists and nothing else; what an older version kept stays as it is.
+    // Version 2 adds the playlists, version 3 the glossary, and nothing else; what an older version kept stays as it is.
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createPlaylists(db)
+        if (oldVersion < 3) createGlossary(db)
     }
+
+    /** How names and words the speech engine and the translation get wrong are to be written in subtitles. */
+    private fun createGlossary(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE glossary(
+                ja TEXT NOT NULL PRIMARY KEY, ko TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL)""",
+        )
+    }
+
+    suspend fun glossary(): List<GlossaryEntry> = read { db ->
+        db.rawQuery("SELECT ja, ko, note FROM glossary ORDER BY ja", null).use { c ->
+            buildList { while (c.moveToNext()) add(GlossaryEntry(c.getString(0), c.getString(1), c.getString(2))) }
+        }
+    }
+
+    suspend fun putGlossary(entry: GlossaryEntry) = write { db ->
+        val values = ContentValues().apply {
+            put("ja", entry.ja)
+            put("ko", entry.ko)
+            put("note", entry.note)
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict("glossary", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    suspend fun removeGlossary(ja: String) = write { db -> db.delete("glossary", "ja=?", arrayOf(ja)) }
 
     /**
      * A row for every playlist played or saved: [saved] marks the ones in the library; item_id, item_index

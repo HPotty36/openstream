@@ -142,6 +142,7 @@ private sealed interface Screen {
     data class Local(val file: SavedFile) : Screen
     data object Subscriptions : Screen
     data object RefreshFailures : Screen
+    data object Glossary : Screen
 }
 
 @Composable
@@ -218,7 +219,13 @@ private fun Root(app: App) {
                 onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
                 modifier = modifier,
             )
-            Tab.SETTINGS -> SettingsScreen(app.settings, app.library, app.updater, app.scope, onImported = app.feed::refresh, modifier = modifier)
+            Tab.SETTINGS -> SettingsScreen(
+                app.settings, app.library, app.updater, app.scope,
+                onImported = app.feed::refresh,
+                models = app.models,
+                onGlossary = { stack.add(Screen.Glossary) },
+                modifier = modifier,
+            )
         }
     }
 
@@ -308,6 +315,12 @@ private fun Root(app: App) {
                         Screen.RefreshFailures -> dev.openstream.feed.RefreshFailuresScreen(
                             app.feed,
                             onChannel = { stack.add(Screen.OfChannel(it)) },
+                            onBack = { stack.removeAt(stack.lastIndex) },
+                        )
+                        Screen.Glossary -> dev.openstream.captions.GlossaryScreen(
+                            app.library,
+                            doneCount = { app.subtitleJobs.jobs.value.values.count { it.stage == dev.openstream.subtitles.Stage.DONE } },
+                            onRetranslate = app::retranslateSubtitles,
                             onBack = { stack.removeAt(stack.lastIndex) },
                         )
                         is Screen.Local -> LocalScreen(
