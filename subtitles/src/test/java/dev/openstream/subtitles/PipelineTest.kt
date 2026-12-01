@@ -1,0 +1,103 @@
+package dev.openstream.subtitles
+
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PipelineTest {
+    private val root = Files.createTempDirectory("jobs").toFile()
+    private val cache = Files.createTempDirectory("cache").toFile()
+    private val store = JobStore(root)
+    private val twoSeconds: suspend (String, File, (Float) -> Unit) -> Unit = { _, out, _ -> out.writeBytes(ByteArray(64000)) }
+    private val toKorean: suspend (List<String>, List<String>, List<GlossaryEntry>) -> List<String> = { lines, _, _ -> lines.map { "ko" } }
+
+    private fun job(uri: String) = SubtitleJob(uri, "경기", createdAt = 1)
+    private fun pcmOf(uri: String) = File(cache, "${keyOf(uri)}/audio.pcm")
+
+    private fun pipeline(
+        extract: suspend (String, File, (Float) -> Unit) -> Unit = twoSeconds,
+        engine: () -> SpeechEngine = { FakeEngine() },
+        translate: (suspend (List<String>, List<String>, List<GlossaryEntry>) -> List<String>)? = toKorean,
+        published: MutableList<String> = mutableListOf(),
+    ) = SubtitlePipeline(
+        store, cache, ModelFiles(File(cache, "models"), emptyList()), extract, { engine() }, { FakeSplitter() },
+        { emptyList() }, translate, { _, srt -> published += srt; "content://srt" },
+    )
+
+    @Test fun runsAllStages() = runBlocking {
+        pipeline().run(job("v"))
+        val j = store.get("v")!!
+        assertEquals(Stage.DONE, j.stage)
+        assertEquals("content://srt", j.srtUri)
+        assertNull(j.error)
+        assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
+        assertFalse(pcmOf("v").exists())
+    }
+
+    @Test fun waitsForKeyAndKeepsTranscript() = runBlocking {
+        pipeline(translate = null).run(job("v"))
+        assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
+        assertTrue(File(store.dir("v"), "transcript.json").exists())
+        var extracted = 0
+        pipeline(extract = { u, out, p -> extracted++; twoSeconds(u, out, p) }).run(store.get("v")!!.copy(stage = Stage.QUEUED))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertEquals(0, extracted)
+    }
+
+    @Test fun noSpeechNeedsNoKey() = runBlocking {
+        pipeline(engine = { FakeEngine(emptyList()) }, translate = null).run(job("v"))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+    }
+
+    @Test fun wrongKeyWaitsForKey() = runBlocking {
+        pipeline(translate = { _, _, _ -> throw TranslationException("API 키가 올바르지 않습니다.") }).run(job("v"))
+        assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
+        assertEquals("API 키가 올바르지 않습니다.", store.get("v")!!.error)
+    }
+
+    @Test fun failedTranslationKeepsTranscript() = runBlocking {
+        pipeline(translate = { _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }).run(job("v"))
+        assertEquals(Stage.FAILED, store.get("v")!!.stage)
+        assertEquals("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.", store.get("v")!!.error)
+        assertTrue(File(store.dir("v"), "transcript.json").exists())
+    }
+
+    @Test fun retryAfterFailurePublishesOnce() = runBlocking {
+        val published = mutableListOf<String>()
+        pipeline(translate = { _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }, published = published).run(job("v"))
+        pipeline(published = published).run(store.get("v")!!.copy(stage = Stage.QUEUED))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertNull(store.get("v")!!.error)
+        assertEquals(1, published.size)
+    }
+
+    @Test fun unreadableVideoFails() = runBlocking {
+        pipeline(extract = { _, _, _ -> throw FileNotFoundException() }).run(job("v"))
+        assertEquals(Stage.FAILED, store.get("v")!!.stage)
+        assertEquals("영상을 열 수 없습니다.", store.get("v")!!.error)
+    }
+
+    @Test fun fullDiskFailsCleanly() = runBlocking {
+        pipeline(extract = { _, out, _ -> out.writeBytes(ByteArray(10)); throw IOException("write failed: ENOSPC (No space left on device)") }).run(job("v"))
+        assertEquals("저장 공간이 부족합니다.", store.get("v")!!.error)
+        assertEquals(Stage.FAILED, store.get("v")!!.stage)
+        assertFalse(pcmOf("v").exists())
+    }
+
+    @Test fun extractsAtOnceWithoutLastingAccess() = runBlocking {
+        var opened = 0
+        val p = pipeline(extract = { u, out, pr -> opened++; twoSeconds(u, out, pr) })
+        p.extractNow(job("v"))
+        assertEquals(Stage.QUEUED, store.get("v")!!.stage)
+        p.run(store.get("v")!!)
+        assertEquals(1, opened)
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+    }
+}
