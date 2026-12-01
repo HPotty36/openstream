@@ -3,7 +3,6 @@ package dev.openstream.subtitles
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,9 +28,22 @@ class TranslateLinesTest {
         assertFalse(called)
     }
 
-    @Test fun wrongCountFails() {
-        assertThrows(IllegalStateException::class.java) {
-            runBlocking { translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> emptyList() }) }
-        }
+    // Seen on the phone: with 40 lines of broken-up speech the model sometimes merges two of them.
+    @Test fun aBatchWithTheWrongCountIsTriedAgainInHalves() = runBlocking {
+        val sizes = mutableListOf<Int>()
+        val done = mutableListOf<Int>()
+        val cues = translateLines(
+            lines.take(40),
+            { l, _ -> sizes += l.size; if (l.size > 10) l.drop(1).map { "x" } else l.map { "ko-$it" } },
+            onBatch = { done += it },
+        )
+        assertEquals(lines.take(40).map { "ko-${it.text}" }, cues.map { it.text })
+        assertEquals(listOf(40, 20, 10, 10, 20, 10, 10), sizes)
+        assertEquals(listOf(10, 20, 30, 40), done)
+    }
+
+    @Test fun aSingleLineAnsweredInPiecesIsJoined() = runBlocking {
+        assertEquals(listOf(Cue(0, 1, "가 나")), translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> listOf("가", "나") }))
+        assertTrue(translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> emptyList() }).isEmpty())
     }
 }

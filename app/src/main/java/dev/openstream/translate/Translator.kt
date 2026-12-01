@@ -73,16 +73,21 @@ Use the Korean name Korean viewers already know when there is one. Otherwise wri
 
 /** Reads the model's reply back into one translation per input. */
 fun parseTranslations(reply: String, expected: Int): List<String> {
+    val items = parseArray(reply)
+    if (items.size != expected) throw TranslationException("번역 결과의 개수가 맞지 않습니다.")
+    return items
+}
+
+/** The JSON array of strings in the model's reply, however long it is. */
+fun parseArray(reply: String): List<String> {
     val start = reply.indexOf('[')
     val end = reply.lastIndexOf(']')
     if (start < 0 || end <= start) throw TranslationException("번역 결과를 읽을 수 없습니다.")
-    val items = try {
+    return try {
         Json.parseToJsonElement(reply.substring(start, end + 1)).jsonArray.map { it.jsonPrimitive.content }
     } catch (e: IllegalArgumentException) {
         throw TranslationException("번역 결과를 읽을 수 없습니다.")
     }
-    if (items.size != expected) throw TranslationException("번역 결과의 개수가 맞지 않습니다.")
-    return items
 }
 
 /** Translates short texts into Korean with the Anthropic API, using the key the user saved. */
@@ -113,10 +118,13 @@ class Translator(
         texts.map { cached(it, kind) ?: it }
     }
 
-    /** Subtitle lines into Korean, with [before] as context only; a line that cannot be understood comes back blank. */
+    /**
+     * Subtitle lines into Korean, with [before] as context only; a line that cannot be understood comes back blank.
+     * The answer may have a different number of lines; the subtitles queue then asks again in halves.
+     */
     suspend fun translateSubtitles(lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>): List<String> =
         withContext(Dispatchers.IO) {
-            parseTranslations(call(subtitlePrompt(glossary), subtitleRequest(lines, before), subtitleModel), lines.size)
+            parseArray(call(subtitlePrompt(glossary), subtitleRequest(lines, before), subtitleModel))
         }
 
     private fun request(texts: List<String>, kind: TextKind): List<String> {

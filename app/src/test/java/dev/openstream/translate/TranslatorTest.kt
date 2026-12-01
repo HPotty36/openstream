@@ -43,6 +43,11 @@ class TranslatorTest {
         assertEquals("""["a"]""", replyText("""{"content":[{"type":"text","text":"[\"a\"]"}]}"""))
     }
 
+    // Subtitles take any number of lines back: the queue asks again in halves when the count is off.
+    @Test fun readsASubtitleReplyOfAnyLength() {
+        assertEquals(listOf("가", "나", "다"), parseArray("Here:\n[\"가\", \"나\", \"다\"]"))
+    }
+
     @Test fun subtitlePromptCarriesTheGlossary() {
         val prompt = subtitlePrompt(listOf(dev.openstream.subtitles.GlossaryEntry("高橋遥人", "다카하시 하루토", "한신 투수")))
         assertTrue(prompt.endsWith("Use these Korean spellings:\n高橋遥人 → 다카하시 하루토 (한신 투수)"))
