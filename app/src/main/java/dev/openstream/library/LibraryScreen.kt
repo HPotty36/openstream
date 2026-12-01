@@ -29,8 +29,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import dev.openstream.captions.statusLabel
+import dev.openstream.subtitles.SubtitleJob
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,6 +71,9 @@ fun LibraryScreen(
     onItem: (StreamItem) -> Unit,
     onLocal: (SavedFile) -> Unit,
     onPlaylist: (Playlist) -> Unit,
+    jobs: Map<String, SubtitleJob>,
+    onSubtitles: (SavedFile) -> Unit,
+    onOpenOther: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -91,6 +97,10 @@ fun LibraryScreen(
             val saved by produceState<List<SavedFile>?>(null, downloads.version) { value = downloads.saved() }
             // A finished download is in the list of files, so only the unfinished ones are shown as tasks.
             val running = downloads.tasks.filter { !it.finished }
+            // Videos from elsewhere on the phone play here too, and can get subtitles the same way.
+            OutlinedButton(onClick = onOpenOther, modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp)) {
+                Text("다른 영상 열기")
+            }
             if (running.isEmpty() && saved?.isEmpty() == true) {
                 Message("받은 영상이 없습니다.")
             } else {
@@ -133,6 +143,10 @@ fun LibraryScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp),
                                 )
+                                TextButton(
+                                    onClick = { onSubtitles(file) },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                ) { Text(statusLabel(jobs[file.uri.toString()]), style = MaterialTheme.typography.bodySmall) }
                             }
                             IconButton(onClick = { scope.launch { downloads.delete(file) } }) {
                                 Icon(Icons.Outlined.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant)

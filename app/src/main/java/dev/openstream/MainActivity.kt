@@ -1,9 +1,22 @@
 package dev.openstream
 
 import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
+import dev.openstream.captions.ModelDialog
+import dev.openstream.captions.isMetered
+import dev.openstream.subtitles.Stage
+import java.io.File
+import kotlinx.coroutines.channels.ReceiveChannel
 import android.util.Rational
 import androidx.lifecycle.lifecycleScope
 import dev.openstream.download.SavedFile
@@ -70,16 +83,22 @@ private val PLAYER_KEYS = setOf(
 )
 
 class MainActivity : ComponentActivity() {
+    /** Videos handed to the app from outside (another app, the subtitles notification), waiting to be opened. */
+    private val opened = kotlinx.coroutines.channels.Channel<SavedFile>(capacity = 4)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as App
-        if (savedInstanceState == null) app.scope.launch { app.updater.checkIfDue(System.currentTimeMillis()) }
+        if (savedInstanceState == null) {
+            app.scope.launch { app.updater.checkIfDue(System.currentTimeMillis()) }
+            open(intent)
+        }
         setContent {
             val mode by app.settings.themeMode.collectAsState()
             AppTheme(mode) {
                 androidx.compose.runtime.CompositionLocalProvider(dev.openstream.translate.LocalAutoTranslate provides app.autoTranslate) {
-                    Root(app)
+                    Root(app, opened)
                 }
             }
         }
@@ -89,6 +108,27 @@ class MainActivity : ComponentActivity() {
             combine(app.playing, app.settings.leaveMode) { playing, mode -> playing && mode == LeaveMode.PIP }
                 .collect { setPictureInPictureParams(pipParams(it)) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open(intent)
+    }
+
+    /** A video opened with or shared to the app, or the one a subtitles notification is about. */
+    private fun open(intent: Intent?) {
+        intent ?: return
+        val video = intent.getStringExtra("uri")?.let { SavedFile(Uri.parse(it), intent.getStringExtra("title").orEmpty(), 0, null, false) }
+            ?: when (intent.action) {
+                Intent.ACTION_VIEW -> intent.data
+                Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                else -> null
+            }?.let { uri ->
+                // Kept when the sending app allows it, so the video can still be read when its subtitles are made.
+                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                savedFileOf(this, uri)
+            }
+        if (video != null) opened.trySend(video)
     }
 
     private fun pipParams(auto: Boolean): PictureInPictureParams =
@@ -131,6 +171,23 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     SETTINGS("설정", Icons.Outlined.Settings),
 }
 
+/** A video from elsewhere on the phone, as the player and the subtitles queue take it. */
+private fun savedFileOf(context: Context, uri: Uri): SavedFile {
+    var name: String? = null
+    var size = 0L
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst()) {
+                name = it.getString(0)
+                size = if (it.isNull(1)) 0 else it.getLong(1)
+            }
+        }
+    }
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+    val title = name?.substringBeforeLast('.')?.ifBlank { null } ?: uri.lastPathSegment ?: "영상"
+    return SavedFile(uri, title, size, null, audioOnly = mime.startsWith("audio"))
+}
+
 private sealed interface Screen {
     data class OfChannel(val channel: Channel) : Screen
     /**
@@ -146,7 +203,7 @@ private sealed interface Screen {
 }
 
 @Composable
-private fun Root(app: App) {
+private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(Tab.FEED) }
     val search = remember { SearchState(app.platforms, scope) }
@@ -154,6 +211,50 @@ private fun Root(app: App) {
     // returns to the same list at the same place.
     val stack = remember { mutableStateListOf<Screen>() }
     BackHandler(stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
+    androidx.compose.runtime.LaunchedEffect(opened) { for (file in opened) stack.add(Screen.Local(file)) }
+
+    // Subtitles: one way in from the library and from the player.
+    val jobs by app.subtitleJobs.jobs.collectAsState()
+    val subtitlesContext = androidx.compose.ui.platform.LocalContext.current
+    var askModel by remember { mutableStateOf<SavedFile?>(null) }
+    val queueSubtitles: (SavedFile) -> Unit = { file ->
+        app.queueSubtitles(file.uri, file.title)
+        Toast.makeText(subtitlesContext, "대기열에 넣었습니다. 일본어 영상용입니다.", Toast.LENGTH_SHORT).show()
+    }
+    val onMakeSubtitles: (SavedFile) -> Unit = { file ->
+        val stage = jobs[file.uri.toString()]?.stage
+        when {
+            "arm64-v8a" !in Build.SUPPORTED_ABIS ->
+                Toast.makeText(subtitlesContext, "이 기기에서는 자막을 만들 수 없습니다.", Toast.LENGTH_SHORT).show()
+            // A job under way or finished stays as it is; a failed one or one waiting for a key goes on.
+            stage != null && stage != Stage.FAILED && stage != Stage.WAITING_FOR_KEY -> {}
+            app.models.missing().isNotEmpty() -> askModel = file
+            else -> queueSubtitles(file)
+        }
+    }
+    askModel?.let { file ->
+        ModelDialog(
+            metered = isMetered(subtitlesContext),
+            onDownload = { askModel = null; queueSubtitles(file) },
+            onDismiss = { askModel = null },
+        )
+    }
+    val openOther = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            // Kept, so the video can still be read when the queue gets to its subtitles.
+            runCatching { subtitlesContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            stack.add(Screen.Local(savedFileOf(subtitlesContext, uri)))
+        }
+    }
+    var savingFor by remember { mutableStateOf<dev.openstream.subtitles.SubtitleJob?>(null) }
+    val saveToFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val job = savingFor
+        savingFor = null
+        if (tree != null && job != null) scope.launch {
+            val saved = app.subtitleFiles.saveToFolder(job, tree)
+            Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
     SideEffect { app.watching = stack.lastOrNull().let { it is Screen.Watch || it is Screen.Local } }
     val pip by app.inPip.collectAsState()
     val leaveMode by app.settings.leaveMode.collectAsState()
@@ -217,6 +318,12 @@ private fun Root(app: App) {
                 onItem = { stack.add(Screen.Watch(it)) },
                 onLocal = { stack.add(Screen.Local(it)) },
                 onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
+                jobs = jobs,
+                // Finished subtitles are in the video, so the button opens it.
+                onSubtitles = { file ->
+                    if (jobs[file.uri.toString()]?.stage == Stage.DONE) stack.add(Screen.Local(file)) else onMakeSubtitles(file)
+                },
+                onOpenOther = { openOther.launch(arrayOf("video/*", "audio/*")) },
                 modifier = modifier,
             )
             Tab.SETTINGS -> SettingsScreen(
@@ -325,6 +432,13 @@ private fun Root(app: App) {
                         )
                         is Screen.Local -> LocalScreen(
                             screen.file.uri, screen.file.title,
+                            job = jobs[screen.file.uri.toString()],
+                            subtitle = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE }
+                                ?.let { File(app.subtitleJobs.dir(it.uri), "ko.srt") },
+                            onMakeSubtitles = { onMakeSubtitles(screen.file) },
+                            // Subtitles of a video outside the app's folder are only in the app until saved beside it.
+                            onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
+                                ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
                             active = index == stack.lastIndex,
                             pip = pip,
                             leaveMode = leaveMode,
