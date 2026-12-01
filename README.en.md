@@ -4,12 +4,12 @@
 
 <br>
 
-**An Android app for watching YouTube, CHZZK and Twitch without signing in**<br>
+**An Android app for watching YouTube, CHZZK, Twitch and VK Video without signing in**<br>
 The home screen shows only what your subscribed channels uploaded. Comments and live chat can be translated with Claude.
 
 [![Release](https://img.shields.io/github/v/release/HPotty36/openstream?style=flat-square&color=FF6B5E&label=release)](https://github.com/HPotty36/openstream/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#install)
-[![Platforms](https://img.shields.io/badge/YouTube%20%C2%B7%20CHZZK%20%C2%B7%20Twitch-no%20login-111111?style=flat-square)](#features)
+[![Platforms](https://img.shields.io/badge/YouTube%20%C2%B7%20CHZZK%20%C2%B7%20Twitch%20%C2%B7%20VK-no%20login-111111?style=flat-square)](#features)
 [![Claude](https://img.shields.io/badge/translation-Claude-D97757?style=flat-square&logo=claude&logoColor=white)](#turning-translation-on)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#building)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
@@ -36,14 +36,17 @@ Requires Android 8.0 or later. Later versions install from **Settings → Update
 ### A home screen of subscriptions only
 Uploads from the channels you subscribed to, newest first. No recommendations, no trending, no live streams from channels you do not follow. Channels that are live move to the front of the row at the top and open straight into the broadcast (hold one for its channel); **전체** next to it lists every subscription by platform, with a name filter. Shorts appear only for subscribed channels and are left out of search.
 
-### Three platforms
+### Four platforms
 | | Search | Videos | Live | Chat and comments | Download |
 |---|---|---|---|---|---|
 | **YouTube** | ✓ | ✓ | ✓ | comments, live chat | up to 1080p |
 | **CHZZK** | ✓ | replays | ✓ | live chat | replays |
 | **Twitch** | ✓ | past broadcasts | ✓ | live chat | — |
+| **VK Video** | ✓ | ✓ | — | comments | MP4 at each quality |
 
-All three are read without an account. Videos that need a login (age verification, memberships) do not play. Twitch past broadcasts are blocked in South Korea; a channel's videos tab says so, with how many are hidden.
+All four are read without an account. Videos that need a login (age verification, memberships) do not play. Twitch past broadcasts are blocked in South Korea; a channel's videos tab says so, with how many are hidden.
+
+VK Video is read with the token the VK Video app uses while signed out. Its search has no adult filter, so 18+ videos come up as they are. Many films and series are blocked in South Korea; lists mark them "한국에서 볼 수 없음" and opening one says why. VK's live broadcasts moved to a separate service (VK Video Live) and are not included; ended broadcasts show as ordinary videos.
 
 ### Translation
 With an Anthropic API key, video titles and channel names that are neither Korean nor English show up in Korean from the start, with a button to see the original. Comments, video descriptions and channel descriptions get a translate button, and live chat is translated as it arrives while translation is on. Korean text is left alone. Translated titles are kept on the device and not sent again.
@@ -54,15 +57,15 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 - **Sound only** with the screen off or another app in front
 - **SponsorBlock** skips sponsor segments on YouTube
 - **Resume** from where you stopped
-- **Playlists**: YouTube and CHZZK channel pages have a playlists tab. Played as a playlist, the next video starts five seconds after one ends; a bar under the video turns autoplay off or jumps to another video. Each playlist remembers how far you got, and saved ones collect in the library
+- **Playlists**: YouTube, CHZZK and VK channel pages have a playlists tab. Played as a playlist, the next video starts five seconds after one ends; a bar under the video turns autoplay off or jumps to another video. Each playlist remembers how far you got, and saved ones collect in the library
 - **Timestamps**: a time like "12:34" in the description or a comment jumps there
 - **Chapters**: YouTube chapters are marked on the seek bar, the current one is named under the video, and tapping it opens a list to jump from
-- **Links** in descriptions, comments and channel descriptions open YouTube, CHZZK and Twitch videos and channels inside the app; a link with a time starts there (or seeks there, on the video you're watching), anything else opens in the browser
+- **Links** in descriptions, comments and channel descriptions open YouTube, CHZZK, Twitch and VK videos and channels inside the app; a link with a time starts there (or seeks there, on the video you're watching), anything else opens in the browser
 - **GIFs and emotes**: GIFs in YouTube comments and Twitch chat, and emotes in Twitch and CHZZK chat, show as pictures and move when they're animated; chat translation leaves emotes out
 - **Keyboard**: Space/K play-pause, J/L/←/→ seek 10 s, F full screen
 
 ### Downloads
-Videos are saved to `Download/OpenStream` and play from the library. YouTube's separate video and audio streams are joined into one MP4 without re-encoding.
+Videos are saved to `Download/OpenStream` and play from the library. YouTube's separate video and audio streams are joined into one MP4 without re-encoding; CHZZK and VK hand over complete MP4s at the quality you pick.
 
 ### Importing subscriptions
 Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscriptions only) as it is. NewPipe's json and zip exports and this app's own backup are read too.
@@ -70,7 +73,7 @@ Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscrip
 ### Also
 - **Tablets and external monitors**: side navigation, grids, and comments beside the video
 - **Notifications** for new uploads and streams going live, checked every 30 minutes; off by default
-- **Sharing** from the video screen, the channel screen, or a long press in any list sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv); videos and replays can be shared from the moment you're at
+- **Sharing** from the video screen, the channel screen, or a long press in any list sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv, vkvideo.ru); videos and replays can be shared from the moment you're at
 - **Themes**: system, light, dark (pure black)
 - **Backup** of subscriptions, watch later, history and saved playlists to one file
 
@@ -95,6 +98,6 @@ The APK lands in `app/build/outputs/apk/debug/`. Debug builds use a different ap
 
 ## Notice
 
-A personal hobby project, not affiliated with YouTube, NAVER (CHZZK) or Twitch. It reads public web responses, not official APIs, and can stop working without notice when a service changes. Videos and channel images in the screenshots belong to their owners.
+A personal hobby project, not affiliated with YouTube, NAVER (CHZZK), Twitch or VK. It reads public web responses, not official APIs, and can stop working without notice when a service changes. Videos and channel images in the screenshots belong to their owners.
 
 YouTube is read with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0); sponsor segments come from [SponsorBlock](https://sponsor.ajay.app). This repository is licensed under [GPL-3.0](LICENSE).
