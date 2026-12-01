@@ -70,6 +70,19 @@ class JobStore(private val root: File) {
         return change(job).also(::put)
     }
 
+    /**
+     * Puts every job at [stage] back in the queue, with [before] run on each first; how many there were.
+     * For jobs that waited for a key once one is saved, and finished ones to be translated again.
+     */
+    @Synchronized fun requeue(stage: Stage, before: (SubtitleJob) -> Unit = {}): Int {
+        val found = _jobs.value.values.filter { it.stage == stage }
+        found.forEach {
+            before(it)
+            put(it.copy(stage = Stage.QUEUED, progress = 0f, error = null))
+        }
+        return found.size
+    }
+
     @Synchronized fun remove(uri: String) {
         _jobs.value = _jobs.value - uri
         dir(uri).deleteRecursively()

@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -102,11 +104,15 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
      */
     fun retranslateSubtitles() {
         scope.launch(Dispatchers.IO) {
-            subtitleJobs.jobs.value.values.filter { it.stage == Stage.DONE }.forEach {
-                File(subtitleJobs.dir(it.uri), "ko.srt").delete()
-                subtitleJobs.put(it.copy(stage = Stage.QUEUED, progress = 0f))
-            }
-            enqueueSubtitles(this@App, settings.subtitlesChargingOnly.value)
+            val count = subtitleJobs.requeue(Stage.DONE) { File(subtitleJobs.dir(it.uri), "ko.srt").delete() }
+            if (count > 0) enqueueSubtitles(this@App, settings.subtitlesChargingOnly.value)
+        }
+    }
+
+    /** Jobs that stopped for want of a (working) API key go on once one is saved. */
+    private fun resumeWaitingSubtitles() {
+        scope.launch(Dispatchers.IO) {
+            if (subtitleJobs.requeue(Stage.WAITING_FOR_KEY) > 0) enqueueSubtitles(this@App, settings.subtitlesChargingOnly.value)
         }
     }
 
@@ -138,6 +144,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         super.onCreate()
         // Keeps the background check registered across updates and restarts; it does nothing when the switch is off.
         if (settings.notifyUpdates.value) dev.openstream.notify.scheduleUpdates(this, true)
+        // Only a key saved from now on counts; the one there at start has already had its chance.
+        scope.launch { settings.apiKeyHint.drop(1).filterNotNull().collect { resumeWaitingSubtitles() } }
     }
 
     /** Key codes of player shortcuts, from the activity that sees the keys to the video that acts on them. */
