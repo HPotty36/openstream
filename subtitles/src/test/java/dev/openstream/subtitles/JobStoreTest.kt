@@ -40,6 +40,18 @@ class JobStoreTest {
         assertEquals("c", store.next()?.uri)
     }
 
+    @Test fun requeuePutsJobsOfOneStageBack() {
+        val store = JobStore(tmp())
+        store.put(job("a", Stage.WAITING_FOR_KEY, 1))
+        store.put(job("b", Stage.DONE, 2))
+        store.put(job("c", Stage.WAITING_FOR_KEY, 3).copy(error = "API 키가 올바르지 않습니다."))
+        val seen = mutableListOf<String>()
+        assertEquals(2, store.requeue(Stage.WAITING_FOR_KEY) { seen += it.uri })
+        assertEquals(listOf(Stage.QUEUED, Stage.DONE, Stage.QUEUED), listOf("a", "b", "c").map { store.get(it)!!.stage })
+        assertNull(store.get("c")!!.error)
+        assertEquals(setOf("a", "c"), seen.toSet())
+    }
+
     @Test fun removeForgetsJobAndFiles() {
         val root = tmp()
         val store = JobStore(root)
