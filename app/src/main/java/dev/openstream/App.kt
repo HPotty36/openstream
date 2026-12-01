@@ -65,9 +65,10 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     val models: ModelFiles by lazy { ModelFiles(File(filesDir, "models/reazonspeech-k2-v2")) }
     val subtitleFiles: SubtitleFiles by lazy { SubtitleFiles(this, subtitleJobs) }
 
-    /** Made anew each time, so it translates as soon as a key is saved. */
-    val pipeline: SubtitlePipeline
-        get() = SubtitlePipeline(
+    // The key is looked up when the translation starts, not when the job does: a key saved while a long video is
+    // being transcribed is then used for it. Without one the translator fails with the no-key message, which waits.
+    val pipeline: SubtitlePipeline by lazy {
+        SubtitlePipeline(
             store = subtitleJobs,
             cacheRoot = File(cacheDir, "subtitles"),
             models = models,
@@ -75,9 +76,10 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             engine = { hotwords -> ReazonSpeechEngine(models.dir, hotwords) },
             splitter = { SileroSplitter(models.file("silero_vad.onnx")) },
             glossary = { library.glossary() },
-            translate = if (settings.apiKeyBlocking() != null) translator::translateSubtitles else null,
+            translate = translator::translateSubtitles,
             publish = subtitleFiles::publish,
         )
+    }
 
     /**
      * Puts a video in the subtitles queue; one that failed or waited for a key goes on from where it stopped. A video
