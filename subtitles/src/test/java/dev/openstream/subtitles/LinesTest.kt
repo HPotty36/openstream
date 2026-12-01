@@ -31,6 +31,14 @@ class LinesTest {
         assertEquals(listOf(JaLine(0, 3000, "これ高橋遥人が打った")), dropFragments(lines))
     }
 
+    // Seen on the phone: "…戸郷です" + "な" (the start of なかなか) came out 7.5 s long.
+    @Test fun aFragmentNeverStretchesALinePastSevenSeconds() {
+        val before = listOf(JaLine(0, 6800, "青森弘前の地で見せました"), JaLine(6900, 7500, "な"))
+        assertEquals(listOf(before[0]), dropFragments(before))
+        val after = listOf(JaLine(1000, 1400, "な"), JaLine(1500, 8200, "かなかサインが決まらない"))
+        assertEquals(listOf(after[1]), dropFragments(after))
+    }
+
     @Test fun missedSpan() {
         assertTrue(isMissed(20.1, "これ"))
         assertFalse(isMissed(4.0, ""))
