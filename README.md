@@ -124,4 +124,4 @@ app/src/main/java/dev/openstream/
 
 개인 취미 프로젝트입니다. YouTube, 네이버(치지직), Twitch, VK와 관련이 없고, 각 서비스의 공식 API가 아닌 공개된 웹 응답을 읽습니다. 서비스가 바뀌면 예고 없이 동작하지 않을 수 있습니다. 화면 예시의 영상과 채널 이미지는 각 권리자의 것입니다.
 
-YouTube 읽기에 [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)(GPL-3.0)를 쓰고, 스폰서 구간은 [SponsorBlock](https://sponsor.ajay.app)에서 받습니다. 이 저장소는 [GPL-3.0](LICENSE)으로 배포합니다.
+YouTube 읽기에 [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)(GPL-3.0)를 쓰고, 스폰서 구간은 [SponsorBlock](https://sponsor.ajay.app)에서 받습니다. 자막 받아쓰기에는 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)(Apache-2.0)와 [ReazonSpeech k2 v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2)(Apache-2.0) 모델을 씁니다. 이 저장소는 [GPL-3.0](LICENSE)으로 배포합니다.
