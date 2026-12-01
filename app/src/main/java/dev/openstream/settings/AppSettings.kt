@@ -70,6 +70,15 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
         _notifyUpdates.value = on
     }
 
+    // Transcribing a long video keeps the phone busy for a while, so it can wait for the charger.
+    private val _subtitlesChargingOnly = MutableStateFlow(prefs.getBoolean("subtitles_charging_only", false))
+    val subtitlesChargingOnly: StateFlow<Boolean> = _subtitlesChargingOnly
+
+    fun setSubtitlesChargingOnly(on: Boolean) {
+        prefs.edit().putBoolean("subtitles_charging_only", on).apply()
+        _subtitlesChargingOnly.value = on
+    }
+
     private var apiKey: String? = prefs.getString("api_key_enc", null)?.let { runCatching { secrets.decrypt(it) }.getOrNull() }
     private val _apiKeyHint = MutableStateFlow(hint())
 

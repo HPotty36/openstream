@@ -48,7 +48,12 @@ private const val PIECE = 8L shl 20
  * Saves videos to the phone's Download/OpenStream folder. Runs while the app is alive;
  * a download in progress is lost when the system closes the app.
  */
-class Downloads(private val context: Context, private val client: OkHttpClient, private val scope: CoroutineScope) {
+class Downloads(
+    private val context: Context,
+    private val client: OkHttpClient,
+    private val scope: CoroutineScope,
+    private val onDeleted: (Uri) -> Unit = {},
+) {
     val tasks = mutableStateListOf<DownloadTask>()
 
     fun start(item: StreamItem, option: DownloadOption) {
@@ -161,6 +166,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
     suspend fun saved(): List<SavedFile> = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return@withContext context.getExternalFilesDir("download")?.listFiles().orEmpty()
+                .filter { it.extension != "srt" }
                 .sortedByDescending { it.lastModified() }
                 .map { SavedFile(Uri.fromFile(it), it.nameWithoutExtension, it.length(), null, it.extension == "m4a") }
         }
@@ -171,7 +177,9 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
         val found = mutableListOf<SavedFile>()
         context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns,
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("Download/OpenStream%"),
+            // Subtitles made for the videos sit in the same folder; only the videos and sound files are listed.
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND (${MediaStore.MediaColumns.MIME_TYPE} LIKE 'video/%' OR ${MediaStore.MediaColumns.MIME_TYPE} LIKE 'audio/%')",
+            arrayOf("Download/OpenStream%"),
             "${MediaStore.MediaColumns.DATE_ADDED} DESC",
         )?.use { rows ->
             while (rows.moveToNext()) {
@@ -199,6 +207,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
                 if (file.uri.scheme == "file") File(file.uri.path!!).delete()
                 else context.contentResolver.delete(file.uri, null, null)
             }
+            onDeleted(file.uri)
         }
         version++
     }

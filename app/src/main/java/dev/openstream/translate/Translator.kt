@@ -3,7 +3,8 @@ package dev.openstream.translate
 import dev.openstream.settings.SUBTITLE_MODEL
 import dev.openstream.settings.TRANSLATION_MODEL
 import dev.openstream.subtitles.GlossaryEntry
-import java.io.IOException
+import dev.openstream.subtitles.NO_API_KEY_MESSAGE
+import dev.openstream.subtitles.WRONG_API_KEY_MESSAGE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -53,7 +54,8 @@ fun needsAutoTranslation(text: String): Boolean {
     return foreign >= 1 || accented >= 2
 }
 
-class TranslationException(message: String) : IOException(message)
+// Lives in the subtitles module so its queue can tell a missing or wrong key from other failures.
+typealias TranslationException = dev.openstream.subtitles.TranslationException
 
 /** What is being translated; each kind has its own instructions and its own cache entries. */
 enum class TextKind { TEXT, NAME }
@@ -124,7 +126,7 @@ class Translator(
 
     /** One request to the Anthropic API; the model's reply text. */
     private fun call(system: String, user: String, model: String): String {
-        val key = apiKey() ?: throw TranslationException("설정에서 Anthropic API 키를 먼저 저장하세요.")
+        val key = apiKey() ?: throw TranslationException(NO_API_KEY_MESSAGE)
         val body = buildJsonObject {
             put("model", model)
             put("max_tokens", 8192)
@@ -146,7 +148,7 @@ class Translator(
             if (!response.isSuccessful) {
                 throw TranslationException(
                     when (response.code) {
-                        401 -> "API 키가 올바르지 않습니다."
+                        401 -> WRONG_API_KEY_MESSAGE
                         429 -> "요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요."
                         else -> runCatching {
                             Json.parseToJsonElement(text).jsonObject.getValue("error").jsonObject.getValue("message").jsonPrimitive.content

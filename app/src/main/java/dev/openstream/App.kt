@@ -1,6 +1,9 @@
 package dev.openstream
 
 import android.app.Application
+import android.net.Uri
+import dev.openstream.captions.SubtitleFiles
+import dev.openstream.captions.enqueueSubtitles
 import dev.openstream.feed.FeedRefresher
 import dev.openstream.library.Library
 import dev.openstream.platform.PlatformId
@@ -8,10 +11,21 @@ import dev.openstream.platform.StreamingPlatform
 import dev.openstream.platform.youtube.YouTubePlatform
 import dev.openstream.settings.AppSettings
 import dev.openstream.settings.SecretStore
+import dev.openstream.subtitles.AudioExtractor
+import dev.openstream.subtitles.JobStore
+import dev.openstream.subtitles.ModelFiles
+import dev.openstream.subtitles.ReazonSpeechEngine
+import dev.openstream.subtitles.SileroSplitter
+import dev.openstream.subtitles.Stage
+import dev.openstream.subtitles.SubtitleJob
+import dev.openstream.subtitles.SubtitlePipeline
 import dev.openstream.translate.Translator
+import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 class App : Application(), coil3.SingletonImageLoader.Factory {
@@ -43,7 +57,51 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     /** Null for a platform this build does not know. */
     fun platform(id: PlatformId): StreamingPlatform? = platforms.firstOrNull { it.id == id }
 
-    val downloads: dev.openstream.download.Downloads by lazy { dev.openstream.download.Downloads(this, http, scope) }
+    val downloads: dev.openstream.download.Downloads by lazy { dev.openstream.download.Downloads(this, http, scope, ::forgetSubtitles) }
+
+    val subtitleJobs: JobStore by lazy { JobStore(File(filesDir, "subtitles")) }
+    val models: ModelFiles by lazy { ModelFiles(File(filesDir, "models/reazonspeech-k2-v2")) }
+    val subtitleFiles: SubtitleFiles by lazy { SubtitleFiles(this, subtitleJobs) }
+
+    /** Made anew each time, so it translates as soon as a key is saved. */
+    val pipeline: SubtitlePipeline
+        get() = SubtitlePipeline(
+            store = subtitleJobs,
+            cacheRoot = File(cacheDir, "subtitles"),
+            models = models,
+            extract = { uri, out, progress -> AudioExtractor(this).extract(Uri.parse(uri), out, progress) },
+            engine = { hotwords -> ReazonSpeechEngine(models.dir, hotwords) },
+            splitter = { SileroSplitter(models.file("silero_vad.onnx")) },
+            glossary = { emptyList() },
+            translate = if (settings.apiKeyBlocking() != null) translator::translateSubtitles else null,
+            publish = subtitleFiles::publish,
+        )
+
+    /**
+     * Puts a video in the subtitles queue; one that failed or waited for a key goes on from where it stopped. A video
+     * the app may not be able to open later (shared from another app) has its audio taken out right away.
+     */
+    fun queueSubtitles(uri: Uri, title: String) {
+        scope.launch(Dispatchers.IO) {
+            val key = uri.toString()
+            val job = subtitleJobs.get(key)?.copy(stage = Stage.QUEUED, progress = 0f, error = null)
+                ?: SubtitleJob(key, title, createdAt = System.currentTimeMillis())
+            subtitleJobs.put(job)
+            val chargingOnly = settings.subtitlesChargingOnly.value
+            enqueueSubtitles(this@App, chargingOnly)
+            if (!subtitleFiles.lastingAccess(uri)) {
+                pipeline.extractNow(job)
+                enqueueSubtitles(this@App, chargingOnly)
+            }
+        }
+    }
+
+    /** A deleted video takes its subtitles with it. */
+    private fun forgetSubtitles(uri: Uri) {
+        val key = uri.toString()
+        subtitleJobs.get(key)?.let(subtitleFiles::forget)
+        subtitleJobs.remove(key)
+    }
 
     val feed: FeedRefresher by lazy { FeedRefresher(library, ::platform, settings, scope) }
 

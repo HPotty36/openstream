@@ -1,5 +1,16 @@
 package dev.openstream.subtitles
 
+import java.io.IOException
+
+const val NO_API_KEY_MESSAGE = "설정에서 Anthropic API 키를 먼저 저장하세요."
+const val WRONG_API_KEY_MESSAGE = "API 키가 올바르지 않습니다."
+
+/** A translation that did not come back; the message is for the user. */
+class TranslationException(message: String) : IOException(message) {
+    /** True when only saving a (different) API key can make it work. */
+    val needsKey: Boolean get() = message == NO_API_KEY_MESSAGE || message == WRONG_API_KEY_MESSAGE
+}
+
 /**
  * Translates the lines in batches of [batch], each sent with the [context] Japanese lines just before it so a
  * sentence cut between batches still reads right. A blank answer means the line could not be understood; it is
