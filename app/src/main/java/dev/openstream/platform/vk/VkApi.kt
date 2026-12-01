@@ -53,14 +53,15 @@ internal class VkApi(
         var busy = 0
         var refused = false
         while (true) {
-            val answer = turn.withLock {
+            // The queue hands out start times; the answer itself is waited for outside it.
+            val form = turn.withLock {
                 lastStart?.let { last -> (last + SPACING_MS - now()).takeIf { it > 0 }?.let { pause(it) } }
                 // A token is taken again a minute before it runs out, so none expires halfway through a call.
                 if (token == null || now() >= expiresAtMs - 60_000) fetchToken()
                 lastStart = now()
-                val form = params + mapOf("anonymous_token" to token!!, "device_id" to device, "lang" to "en", "v" to VERSION)
-                Json.parseToJsonElement(post(API + method, form)).jsonObject
+                params + mapOf("anonymous_token" to token!!, "device_id" to device, "lang" to "en", "v" to VERSION)
             }
+            val answer = Json.parseToJsonElement(post(API + method, form)).jsonObject
             val error = answer["error"] as? JsonObject
                 ?: return answer["response"] ?: throw PlatformException("VK가 응답하지 않습니다.")
             val message = (error["error_msg"] as? JsonPrimitive)?.contentOrNull ?: "VK가 요청을 거절했습니다."

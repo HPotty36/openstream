@@ -1,7 +1,12 @@
 package dev.openstream.platform.vk
 
 import dev.openstream.platform.PlatformException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertTrue
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -90,6 +95,34 @@ class VkApiTest {
         assertEquals("Access denied", thrown.message)
         // The platform tells a missing channel or closed comments by the number.
         assertEquals(15, (thrown as VkError).code)
+    }
+
+    // The queue spaces the starts; a call does not wait for the one before it to come back.
+    @Test fun aSlowAnswerDoesNotHoldUpTheNextCall() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        var clock = 1_000_000_000L
+        val started = mutableListOf<String>()
+        val api = VkApi(
+            post = { url, form ->
+                if (url.endsWith("auth.getAnonymToken")) {
+                    token("T")
+                } else {
+                    started += form.getValue("q")
+                    if (form["q"] == "slow") release.await()
+                    ok
+                }
+            },
+            now = { clock },
+            pause = { clock += it },
+            device = "DEV",
+        )
+        val slow = async(start = CoroutineStart.UNDISPATCHED) { api.call("a", mapOf("q" to "slow")) }
+        withTimeout(2_000) { api.call("b", mapOf("q" to "fast")) }
+        assertEquals(listOf("slow", "fast"), started)
+        assertTrue(slow.isActive)
+        release.complete(Unit)
+        slow.await()
+        Unit
     }
 
     @Test fun spacesCallsAtMostThreeASecond() = runBlocking {
