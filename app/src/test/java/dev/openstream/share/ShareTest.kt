@@ -54,6 +54,21 @@ class ShareTest {
         assertNull(shareLink(Channel(PlatformId.TWITCH, "", "")))
     }
 
+    // VK links carry no start time.
+    @Test fun vkShares() {
+        val video = item(PlatformId.VK, "-90199118_456240921")
+        assertEquals("https://vkvideo.ru/video-90199118_456240921", shareLink(video, 60_000))
+        assertFalse(sharesFromTime(video))
+        assertEquals("https://vk.com/club90199118", shareLink(Channel(PlatformId.VK, "-90199118", "")))
+        assertEquals("https://vk.com/id1", shareLink(Channel(PlatformId.VK, "1", "")))
+        assertEquals(
+            "https://vkvideo.ru/playlist/-31547740_51573776",
+            shareLink(Playlist(PlatformId.VK, "-31547740_51573776", "t", Channel(PlatformId.VK, "-31547740", ""))),
+        )
+        assertEquals(LinkTarget.Video(PlatformId.VK, video.id, null), linkTarget(shareLink(video)!!))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "-90199118"), linkTarget(shareLink(Channel(PlatformId.VK, "-90199118", ""))!!))
+    }
+
     // What the app shares, it also opens: the same video, from the same second.
     @Test fun sharedLinksComeBackIn() {
         for ((item, at) in listOf(youtube to 754_000L, chzzkVideo to 754_000L, twitchVideo to 3_723_000L, chzzkLive to null)) {

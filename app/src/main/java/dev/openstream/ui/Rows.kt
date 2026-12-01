@@ -87,6 +87,7 @@ private fun PlatformId.badge(): Triple<String, Color, Color> = when (this) {
     PlatformId.YOUTUBE -> Triple("Y", Color(0xFFFF0033), Color.White)
     PlatformId.CHZZK -> Triple("C", Color(0xFF00FFA3), Color.Black)
     PlatformId.TWITCH -> Triple("T", Color(0xFF9146FF), Color.White)
+    PlatformId.VK -> Triple("V", Color(0xFF0077FF), Color.White)
 }
 
 /**
@@ -158,15 +159,24 @@ fun MetaLine(item: StreamItem, showChannel: Boolean, showPlatform: Boolean, modi
         name.takeIf { showChannel && it.isNotEmpty() },
     ).joinToString(" · ")
     val age = item.published()
-    if (lead.isEmpty() && age == null) return
+    val blocked = item.blocked
+    if (lead.isEmpty() && age == null && blocked == null) return
     val style = MaterialTheme.typography.bodySmall
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(modifier) {
-        if (lead.isNotEmpty()) {
-            Text(lead, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+    Column(modifier) {
+        if (lead.isNotEmpty() || age != null) {
+            Row {
+                if (lead.isNotEmpty()) {
+                    Text(lead, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                }
+                if (age != null) {
+                    Text(if (lead.isEmpty()) age else " · $age", style = style, color = color, maxLines = 1, softWrap = false)
+                }
+            }
         }
-        if (age != null) {
-            Text(if (lead.isEmpty()) age else " · $age", style = style, color = color, maxLines = 1, softWrap = false)
+        // Said in the list, so nobody has to open it to find out it will not play.
+        if (blocked != null) {
+            Text(blocked, style = style, color = color, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

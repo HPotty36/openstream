@@ -149,6 +149,9 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
             Page(mapped, token(next))
         }
 
+    // Only YouTube has shorts.
+    override val channelTabs = listOf(ChannelTab.VIDEOS, ChannelTab.SHORTS, ChannelTab.LIVE)
+
     override val hasPlaylists = true
 
     override suspend fun channelPlaylists(channelId: String, page: String?): Page<Playlist> = withContext(Dispatchers.IO) {

@@ -26,6 +26,20 @@ class LinksTest {
         assertEquals(LinkTarget.Web("https://www.twitch.tv/directory"), linkTarget("https://www.twitch.tv/directory"))
     }
 
+    @Test fun vkLinksOpenInTheApp() {
+        assertEquals(LinkTarget.Video(PlatformId.VK, "-90199118_456240921", null), linkTarget("https://vkvideo.ru/video-90199118_456240921"))
+        assertEquals(LinkTarget.Video(PlatformId.VK, "1_456239017", null), linkTarget("https://vk.com/video1_456239017?list=abc"))
+        assertEquals(LinkTarget.Video(PlatformId.VK, "-1_2", null), linkTarget("https://vk.com/clip-1_2"))
+        assertEquals(LinkTarget.Video(PlatformId.VK, "-1_2", null), linkTarget("https://vk.com/video?z=video-1_2%2Fpl_cat_trends"))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "eugenbro"), linkTarget("https://vkvideo.ru/@eugenbro"))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "-90199118"), linkTarget("https://vk.com/club90199118"))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "-5"), linkTarget("https://vk.com/public5"))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "1"), linkTarget("https://vk.com/id1"))
+        assertEquals(LinkTarget.Channel(PlatformId.VK, "durov"), linkTarget("https://vk.com/durov"))
+        assertEquals(LinkTarget.Web("https://vk.com/feed"), linkTarget("https://vk.com/feed"))
+        assertEquals(LinkTarget.Web("https://vkvideo.ru/playlist/-31547740_51573776"), linkTarget("https://vkvideo.ru/playlist/-31547740_51573776"))
+    }
+
     @Test fun everythingElseGoesToTheBrowser() {
         assertEquals(LinkTarget.Web("https://lmg.gg/f6PMg"), linkTarget("https://lmg.gg/f6PMg"))
         assertEquals(LinkTarget.Web("https://www.piavpn.com/ltt"), linkTarget("www.piavpn.com/ltt"))

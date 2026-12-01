@@ -7,6 +7,7 @@ enum class PlatformId(val id: String, val label: String) {
     YOUTUBE("youtube", "YouTube"),
     CHZZK("chzzk", "치지직"),
     TWITCH("twitch", "Twitch"),
+    VK("vk", "VK"),
 }
 
 /** Which platform a pasted or shared link belongs to, or null when it is none of ours. */
@@ -17,6 +18,7 @@ fun platformOfUrl(url: String): PlatformId? {
         host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> PlatformId.YOUTUBE
         host == "chzzk.naver.com" -> PlatformId.CHZZK
         host == "twitch.tv" || host.endsWith(".twitch.tv") -> PlatformId.TWITCH
+        host == "vk.com" || host == "vk.ru" || host == "vkvideo.ru" -> PlatformId.VK
         else -> null
     }
 }
@@ -45,6 +47,8 @@ data class StreamItem(
     /** The platform's own wording of the date, such as "3일 전". */
     val publishedText: String? = null,
     val ageRestricted: Boolean = false,
+    /** Why it cannot be watched from here, such as a region lock; shown under the title. Null when it plays. */
+    val blocked: String? = null,
 )
 
 /**
@@ -72,13 +76,17 @@ enum class ChannelTab { VIDEOS, SHORTS, LIVE }
 
 enum class SourceType { PROGRESSIVE, HLS, DASH }
 
-/** A playable source. [audioUrl] is set when video and sound arrive as two streams. */
+/**
+ * A playable source. [audioUrl] is set when video and sound arrive as two streams.
+ * [userAgent] replaces the app's own on every request for it, for servers that refuse a browser's.
+ */
 data class Source(
     val url: String,
     val type: SourceType,
     val height: Int? = null,
     val fps: Int? = null,
     val audioUrl: String? = null,
+    val userAgent: String? = null,
 )
 
 /** [sources] are ordered best first. */
@@ -122,6 +130,8 @@ data class DownloadOption(
     val audioUrl: String?,
     /** A file that is already complete and only has to be fetched; then the other two are unused. */
     val fileUrl: String? = null,
+    /** As [Source.userAgent]. */
+    val userAgent: String? = null,
 )
 
 /** Something the platform refuses or cannot do, worded for the person watching. */
@@ -161,6 +171,9 @@ interface StreamingPlatform {
     suspend fun about(channelId: String): String?
 
     suspend fun channelItems(channelId: String, tab: ChannelTab, page: String? = null): Page<StreamItem>
+
+    /** The tabs a channel page offers here, in order. */
+    val channelTabs: List<ChannelTab> get() = listOf(ChannelTab.VIDEOS, ChannelTab.LIVE)
 
     /** Whether channels here have playlists to show; the channel page offers the tab only then. */
     val hasPlaylists: Boolean get() = false

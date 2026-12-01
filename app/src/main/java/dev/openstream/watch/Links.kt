@@ -96,8 +96,35 @@ fun linkTarget(raw: String): LinkTarget {
                 LinkTarget.Channel(PlatformId.TWITCH, path[0].lowercase())
             else -> LinkTarget.Web(url)
         }
+        PlatformId.VK -> vkTarget(first, path.size, query(uri.rawQuery)["z"]) ?: LinkTarget.Web(url)
         null -> LinkTarget.Web(url)
     }
+}
+
+private val VK_VIDEO = Regex("(?:video|clip)(-?\\d+_\\d+).*")
+private val VK_COMMUNITY = Regex("(?:club|public|event)(\\d+)")
+private val VK_PERSON = Regex("id(\\d+)")
+private val VK_NAME = Regex("[A-Za-z0-9_.]{2,32}")
+// VK pages that sit where a channel name would.
+private val VK_PAGES = setOf(
+    "feed", "im", "search", "settings", "music", "audio", "audios", "video", "videos", "clips", "groups", "friends",
+    "photos", "docs", "apps", "games", "market", "login", "about", "support", "dev", "blog", "jobs", "terms",
+    "privacy", "wall", "away.php", "playlist", "catalog", "live", "shorts",
+)
+
+/**
+ * A VK video ("video-1_2", "clip-1_2", or a page that opens one through z=) or a channel: "@name" or a bare name
+ * as its screen name, "club5"/"public5" as the community -5, "id1" as the person 1.
+ */
+private fun vkTarget(first: String?, segments: Int, z: String?): LinkTarget? {
+    (VK_VIDEO.matchEntire(first.orEmpty()) ?: z?.let(VK_VIDEO::matchEntire))?.let {
+        return LinkTarget.Video(PlatformId.VK, it.groupValues[1], null)
+    }
+    if (first == null || segments != 1) return null
+    val name = first.removePrefix("@")
+    VK_COMMUNITY.matchEntire(name)?.let { return LinkTarget.Channel(PlatformId.VK, "-${it.groupValues[1]}") }
+    VK_PERSON.matchEntire(name)?.let { return LinkTarget.Channel(PlatformId.VK, it.groupValues[1]) }
+    return if (VK_NAME.matches(name) && name.lowercase() !in VK_PAGES) LinkTarget.Channel(PlatformId.VK, name) else null
 }
 
 /** Something to open for a link to a video; it fills in its title and channel once it loads. */

@@ -31,6 +31,8 @@ fun shareLink(item: StreamItem, atMs: Long? = null): String? {
                 "https://www.twitch.tv/videos/${item.id.removePrefix("video:")}" + seconds.param("t", ::twitchTime)
             else -> null
         }
+        // VK's pages take no start time.
+        PlatformId.VK -> "https://vkvideo.ru/video${item.id}"
     }
 }
 
@@ -41,11 +43,17 @@ fun shareLink(channel: Channel): String? = if (channel.id.isEmpty()) null else w
     PlatformId.YOUTUBE -> channel.id.takeIf { it.startsWith("https://www.youtube.com/") }
     PlatformId.CHZZK -> "https://chzzk.naver.com/${channel.id}"
     PlatformId.TWITCH -> "https://www.twitch.tv/${channel.id}"
+    // A community's id is its number made negative; a person's is the plain number.
+    PlatformId.VK -> channel.id.toLongOrNull()?.let { if (it < 0) "https://vk.com/club${-it}" else "https://vk.com/id$it" }
+        ?: "https://vk.com/${channel.id}"
 }
 
-/** A YouTube playlist is its own address; CHZZK's playlists have no page of their own to send. */
-fun shareLink(playlist: Playlist): String? =
-    playlist.id.takeIf { playlist.platform == PlatformId.YOUTUBE && it.startsWith("https://www.youtube.com/") }
+/** A YouTube playlist is its own address, a VK one has a page; CHZZK's playlists have no page of their own to send. */
+fun shareLink(playlist: Playlist): String? = when (playlist.platform) {
+    PlatformId.YOUTUBE -> playlist.id.takeIf { it.startsWith("https://www.youtube.com/") }
+    PlatformId.VK -> "https://vkvideo.ru/playlist/${playlist.id}"
+    else -> null
+}
 
 private fun Long?.param(name: String, value: (Long) -> String): String = if (this == null) "" else "?$name=${value(this)}"
 

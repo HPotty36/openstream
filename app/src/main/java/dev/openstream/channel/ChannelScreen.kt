@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.openstream.platform.Channel
 import dev.openstream.platform.ChannelTab
-import dev.openstream.platform.PlatformId
 import dev.openstream.platform.Playlist
 import dev.openstream.playlist.PlaylistCard
 import dev.openstream.playlist.PlaylistRow
@@ -83,8 +82,7 @@ fun ChannelScreen(
     onPlaylist: (Playlist) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    // Only YouTube has shorts.
-    val TABS = remember(platform) { ALL_TABS.filter { it.first != ChannelTab.SHORTS || platform.id == PlatformId.YOUTUBE } }
+    val TABS = remember(platform) { ALL_TABS.filter { it.first in platform.channelTabs } }
     val lists = remember(channel.id) {
         TABS.associate { (tab, _) -> tab to Paged(scope) { platform.channelItems(channel.id, tab, it) } }
     }

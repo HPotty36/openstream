@@ -12,6 +12,9 @@ class PlatformUrlTest {
         assertEquals(PlatformId.CHZZK, platformOfUrl("https://chzzk.naver.com/live/0123abcd"))
         assertEquals(PlatformId.CHZZK, platformOfUrl("https://m.chzzk.naver.com/0123abcd"))
         assertEquals(PlatformId.TWITCH, platformOfUrl(" https://www.twitch.tv/name "))
+        assertEquals(PlatformId.VK, platformOfUrl("https://vk.com/video-90199118_456240921"))
+        assertEquals(PlatformId.VK, platformOfUrl("https://m.vkvideo.ru/@eugenbro"))
+        assertEquals(PlatformId.VK, platformOfUrl("https://vk.ru/club90199118"))
     }
 
     @Test fun rejectsEverythingElse() {
