@@ -60,6 +60,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":subtitles"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))

@@ -100,4 +100,4 @@ The APK lands in `app/build/outputs/apk/debug/`. Debug builds use a different ap
 
 A personal hobby project, not affiliated with YouTube, NAVER (CHZZK), Twitch or VK. It reads public web responses, not official APIs, and can stop working without notice when a service changes. Videos and channel images in the screenshots belong to their owners.
 
-YouTube is read with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0); sponsor segments come from [SponsorBlock](https://sponsor.ajay.app). This repository is licensed under [GPL-3.0](LICENSE).
+YouTube is read with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0); sponsor segments come from [SponsorBlock](https://sponsor.ajay.app). Subtitles are transcribed with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and the [ReazonSpeech k2 v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2) model (Apache-2.0). This repository is licensed under [GPL-3.0](LICENSE).
