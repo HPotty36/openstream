@@ -156,12 +156,18 @@ class Translator(
                     },
                 )
             }
-            return runCatching {
-                Json.parseToJsonElement(text).jsonObject.getValue("content").jsonArray
-                    .first().jsonObject.getValue("text").jsonPrimitive.content
-            }.getOrElse { throw TranslationException("번역 결과를 읽을 수 없습니다.") }
+            return replyText(text)
         }
     }
+}
+
+/** The text blocks of an API response; a thinking block the model puts before them is left out. */
+fun replyText(body: String): String {
+    val blocks = runCatching { Json.parseToJsonElement(body).jsonObject.getValue("content").jsonArray.map { it.jsonObject } }
+        .getOrElse { throw TranslationException("번역 결과를 읽을 수 없습니다.") }
+    val texts = blocks.filter { it["type"]?.jsonPrimitive?.content == "text" }.mapNotNull { it["text"]?.jsonPrimitive?.content }
+    if (texts.isEmpty()) throw TranslationException("번역 결과를 읽을 수 없습니다.")
+    return texts.joinToString("")
 }
 
 private const val SUBTITLE_SYSTEM = """You translate Japanese subtitles of a video into Korean. The video is often a Japanese professional baseball broadcast or a video about baseball.
