@@ -56,6 +56,12 @@ class PipelineTest {
         assertEquals(Stage.DONE, store.get("v")!!.stage)
     }
 
+    @Test fun missingKeyAtTranslationWaitsForKey() = runBlocking {
+        pipeline(translate = { _, _, _ -> throw TranslationException(NO_API_KEY_MESSAGE) }).run(job("v"))
+        assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
+        assertTrue(File(store.dir("v"), "transcript.json").exists())
+    }
+
     @Test fun wrongKeyWaitsForKey() = runBlocking {
         pipeline(translate = { _, _, _ -> throw TranslationException("API 키가 올바르지 않습니다.") }).run(job("v"))
         assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
