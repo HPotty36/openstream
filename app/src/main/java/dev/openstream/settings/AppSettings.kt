@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 /** Comments and chat are a lot of short text and little thinking, so the fast model translates them. */
 const val TRANSLATION_MODEL = "claude-haiku-5-5"
 
+/** Subtitles also fix misheard words, so this is the one to raise if the fast model turns out too weak for them. */
+const val SUBTITLE_MODEL = TRANSLATION_MODEL
+
 enum class ThemeMode(val id: String) { SYSTEM("system"), LIGHT("light"), DARK("dark") }
 
 /** What a playing video does when the app is left: shrink into a small window, go on as sound only, or stop. */

@@ -36,6 +36,16 @@ class TranslatorTest {
         assertEquals(listOf("안녕", "고마워 [진짜]"), parseTranslations("Here:\n[\"안녕\", \"고마워 [진짜]\"]", 2))
     }
 
+    @Test fun subtitlePromptCarriesTheGlossary() {
+        val prompt = subtitlePrompt(listOf(dev.openstream.subtitles.GlossaryEntry("高橋遥人", "다카하시 하루토", "한신 투수")))
+        assertTrue(prompt.endsWith("Use these Korean spellings:\n高橋遥人 → 다카하시 하루토 (한신 투수)"))
+        assertFalse(subtitlePrompt(emptyList()).contains("Use these"))
+    }
+
+    @Test fun subtitleRequestSendsContextApart() {
+        assertEquals("""{"before":["前"],"lines":["高橋","逆転"]}""", subtitleRequest(listOf("高橋", "逆転"), listOf("前")))
+    }
+
     @Test fun rejectsAReplyOfTheWrongLength() {
         assertThrows(TranslationException::class.java) { parseTranslations("[\"안녕\"]", 2) }
         assertThrows(TranslationException::class.java) { parseTranslations("sorry, no", 1) }
