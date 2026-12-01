@@ -42,9 +42,10 @@ fun splitLines(
 
 /**
  * A line of fewer than [minChars] characters is mostly a scrap of a word: it joins the next line when that
- * starts within [joinGapMs], else the previous one when that ended within [joinGapMs], else it goes.
+ * starts within [joinGapMs], else the previous one when that ended within [joinGapMs], else it goes. A join that
+ * would keep a line on screen longer than [maxMs] is not made.
  */
-fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 500): List<JaLine> {
+fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 500, maxMs: Long = 7000): List<JaLine> {
     val out = mutableListOf<JaLine>()
     var carried: JaLine? = null
     for ((i, original) in lines.withIndex()) {
@@ -57,8 +58,9 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 500)
         val next = lines.getOrNull(i + 1)
         val prev = out.lastOrNull()
         when {
-            next != null && next.startMs - line.endMs <= joinGapMs -> carried = line
-            prev != null && line.startMs - prev.endMs <= joinGapMs -> out[out.lastIndex] = JaLine(prev.startMs, line.endMs, prev.text + line.text)
+            next != null && next.startMs - line.endMs <= joinGapMs && next.endMs - line.startMs <= maxMs -> carried = line
+            prev != null && line.startMs - prev.endMs <= joinGapMs && line.endMs - prev.startMs <= maxMs ->
+                out[out.lastIndex] = JaLine(prev.startMs, line.endMs, prev.text + line.text)
         }
     }
     return out
