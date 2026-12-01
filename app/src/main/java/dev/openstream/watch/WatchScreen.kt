@@ -147,20 +147,23 @@ private val pieced = androidx.media3.datasource.DataSource.Factory { PiecedDataS
 
 private fun mediaSource(source: Source): MediaSource {
     val item = MediaItem.fromUri(source.url)
+    // A server that turns our usual User-Agent away gets the one its source names, on every request.
+    val web = source.userAgent?.let { DefaultHttpDataSource.Factory().setUserAgent(it).setAllowCrossProtocolRedirects(true) } ?: http
+    val pieces = if (web === http) pieced else androidx.media3.datasource.DataSource.Factory { PiecedDataSource(web.createDataSource()) }
     return when (source.type) {
         SourceType.HLS -> {
             // Every request under a signed master carries its signature (see carrySignature).
-            val signed = androidx.media3.datasource.ResolvingDataSource.Factory(http) { spec ->
+            val signed = androidx.media3.datasource.ResolvingDataSource.Factory(web) { spec ->
                 val url = spec.uri.toString()
                 val carried = carrySignature(source.url, url)
                 if (carried == url) spec else spec.withUri(android.net.Uri.parse(carried))
             }
             HlsMediaSource.Factory(signed).createMediaSource(item)
         }
-        SourceType.DASH -> DashMediaSource.Factory(http).createMediaSource(item)
+        SourceType.DASH -> DashMediaSource.Factory(web).createMediaSource(item)
         SourceType.PROGRESSIVE -> {
-            val video = ProgressiveMediaSource.Factory(pieced).createMediaSource(item)
-            val audio = source.audioUrl?.let { ProgressiveMediaSource.Factory(pieced).createMediaSource(MediaItem.fromUri(it)) }
+            val video = ProgressiveMediaSource.Factory(pieces).createMediaSource(item)
+            val audio = source.audioUrl?.let { ProgressiveMediaSource.Factory(pieces).createMediaSource(MediaItem.fromUri(it)) }
             if (audio == null) video else MergingMediaSource(video, audio)
         }
     }

@@ -88,6 +88,8 @@ class VkApiTest {
         vk.answers += listOf(token("T"), error(15, "Access denied"))
         val thrown = assertThrows(PlatformException::class.java) { runBlocking { vk.api.call("video.get") } }
         assertEquals("Access denied", thrown.message)
+        // The platform tells a missing channel or closed comments by the number.
+        assertEquals(15, (thrown as VkError).code)
     }
 
     @Test fun spacesCallsAtMostThreeASecond() = runBlocking {

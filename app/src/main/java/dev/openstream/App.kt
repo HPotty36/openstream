@@ -35,8 +35,10 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
 
     val twitch: StreamingPlatform by lazy { dev.openstream.platform.twitch.TwitchPlatform(http) }
 
+    val vk: StreamingPlatform by lazy { dev.openstream.platform.vk.VkPlatform(http) }
+
     /** In the order the search offers them. */
-    val platforms: List<StreamingPlatform> by lazy { listOf(youtube, chzzk, twitch) }
+    val platforms: List<StreamingPlatform> by lazy { listOf(youtube, chzzk, twitch, vk) }
 
     /** Null for a platform this build does not know. */
     fun platform(id: PlatformId): StreamingPlatform? = platforms.firstOrNull { it.id == id }

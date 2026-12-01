@@ -63,17 +63,18 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
             try {
                 val name = item.title.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().take(120).ifEmpty { "video" }
                 val sound = option.audioUrl
+                val agent = option.userAgent ?: USER_AGENT
                 if (option.fileUrl != null) {
-                    fetch(option.fileUrl, joined) { task.progress = it }
+                    fetch(option.fileUrl, joined, agent) { task.progress = it }
                     publish(joined, "$name.mp4", "video/mp4")
                 } else if (sound == null) {
                     throw IllegalStateException("nothing to fetch")
                 } else if (option.videoUrl == null) {
-                    fetch(sound, audio) { task.progress = it }
+                    fetch(sound, audio, agent) { task.progress = it }
                     publish(audio, "$name.m4a", "audio/mp4")
                 } else {
-                    fetch(sound, audio) { task.progress = it * 0.1f }
-                    fetch(option.videoUrl, video) { task.progress = 0.1f + it * 0.85f }
+                    fetch(sound, audio, agent) { task.progress = it * 0.1f }
+                    fetch(option.videoUrl, video, agent) { task.progress = 0.1f + it * 0.85f }
                     join(video, audio, joined)
                     publish(joined, "$name.mp4", "video/mp4")
                 }
@@ -89,7 +90,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
         }
     }
 
-    private fun fetch(url: String, target: File, onProgress: (Float) -> Unit) {
+    private fun fetch(url: String, target: File, agent: String, onProgress: (Float) -> Unit) {
         var offset = 0L
         var total = -1L
         val buffer = ByteArray(64 shl 10)
@@ -97,7 +98,7 @@ class Downloads(private val context: Context, private val client: OkHttpClient, 
             while (total < 0 || offset < total) {
                 val request = Request.Builder().url(url)
                     .header("Range", "bytes=$offset-${offset + PIECE - 1}")
-                    .header("User-Agent", USER_AGENT).build()
+                    .header("User-Agent", agent).build()
                 client.newCall(request).execute().use { response ->
                     if (response.code != 206 && response.code != 200) throw IOException("HTTP ${response.code}")
                     if (total < 0) {

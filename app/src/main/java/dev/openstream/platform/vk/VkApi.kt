@@ -29,6 +29,9 @@ private const val BUSY_PAUSE_MS = 1000L
 private const val BUSY_RETRIES = 3
 private const val BUSY = "VK에 요청이 너무 많습니다. 잠시 뒤에 다시 해 보세요."
 
+/** VK turned a call down; [code] is VK's own number for why. */
+internal class VkError(val code: Int?, message: String) : PlatformException(message)
+
 /**
  * VK's API with the token the VK Video app gets while signed out. Every call waits its turn in one queue,
  * at most three a second, so a feed refresh of many channels does not get turned away.
@@ -61,15 +64,16 @@ internal class VkApi(
             val error = answer["error"] as? JsonObject
                 ?: return answer["response"] ?: throw PlatformException("VK가 응답하지 않습니다.")
             val message = (error["error_msg"] as? JsonPrimitive)?.contentOrNull ?: "VK가 요청을 거절했습니다."
-            when ((error["error_code"] as? JsonPrimitive)?.intOrNull) {
+            val code = (error["error_code"] as? JsonPrimitive)?.intOrNull
+            when (code) {
                 // Too many requests: everyone waits, then this call tries again.
-                6 -> if (++busy > BUSY_RETRIES) throw PlatformException(BUSY) else turn.withLock { pause(BUSY_PAUSE_MS) }
+                6 -> if (++busy > BUSY_RETRIES) throw VkError(code, BUSY) else turn.withLock { pause(BUSY_PAUSE_MS) }
                 // The token was turned down: one more try with a new one.
-                5 -> if (refused) throw PlatformException(message) else {
+                5 -> if (refused) throw VkError(code, message) else {
                     refused = true
                     turn.withLock { token = null }
                 }
-                else -> throw PlatformException(message)
+                else -> throw VkError(code, message)
             }
         }
     }

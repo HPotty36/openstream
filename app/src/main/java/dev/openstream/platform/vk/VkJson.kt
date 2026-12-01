@@ -33,20 +33,21 @@ private val MP4 = Regex("mp4_(\\d+)")
 // "[id5|Ира]" and "[club7|Клуб]": a mention, shown as its name.
 private val MENTION = Regex("\\[(?:id|club|public|event)\\d+\\|([^\\]]*)]")
 
+/** A community as a channel: its id made negative, the way `owner_id` names it. */
+internal fun vkCommunity(group: JsonObject): Channel? =
+    group.long("id")?.let { Channel(PlatformId.VK, "-$it", group.text("name").orEmpty(), group.text("photo_200")) }
+
+private fun JsonObject.fullName(): String =
+    listOfNotNull(text("first_name"), text("last_name")).filter { it.isNotBlank() }.joinToString(" ")
+
+/** A person as a channel, under their own id. */
+internal fun vkPerson(person: JsonObject): Channel? =
+    person.long("id")?.let { Channel(PlatformId.VK, "$it", person.fullName(), person.text("photo_200")) }
+
 /** A community under its negative id, a person under their own, as `owner_id` and `from_id` name them. */
-internal fun vkOwners(response: JsonObject): Map<Long, Channel> {
-    val owners = mutableMapOf<Long, Channel>()
-    response.list("groups").forEach { group ->
-        val id = group.long("id") ?: return@forEach
-        owners[-id] = Channel(PlatformId.VK, "-$id", group.text("name").orEmpty(), group.text("photo_200"))
-    }
-    response.list("profiles").forEach { person ->
-        val id = person.long("id") ?: return@forEach
-        val name = listOfNotNull(person.text("first_name"), person.text("last_name")).filter { it.isNotBlank() }.joinToString(" ")
-        owners[id] = Channel(PlatformId.VK, "$id", name, person.text("photo_200"))
-    }
-    return owners
-}
+internal fun vkOwners(response: JsonObject): Map<Long, Channel> =
+    (response.list("groups").mapNotNull(::vkCommunity) + response.list("profiles").mapNotNull(::vkPerson))
+        .associateBy { it.id.toLong() }
 
 /** The widest picture up to 800 px across, which fills a card without fetching a full frame; else the smallest. */
 private fun picture(images: List<JsonObject>): String? {
@@ -124,8 +125,7 @@ internal fun vkComments(response: JsonObject, offset: Int): Page<Comment> {
     val authors = response.list("groups").mapNotNull { group ->
         group.long("id")?.let { -it to (group.text("name").orEmpty() to group.text("photo_100")) }
     }.toMap() + response.list("profiles").mapNotNull { person ->
-        val name = listOfNotNull(person.text("first_name"), person.text("last_name")).filter { it.isNotBlank() }.joinToString(" ")
-        person.long("id")?.let { it to (name to person.text("photo_100")) }
+        person.long("id")?.let { it to (person.fullName() to person.text("photo_100")) }
     }.toMap()
     val items = response.list("items")
     val comments = items.mapNotNull { comment ->
