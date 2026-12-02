@@ -42,6 +42,19 @@ class TranslateLinesTest {
         assertEquals(listOf(10, 20, 30, 40), done)
     }
 
+    // Seen on the phone: asked again after a wrong count, the model sent 20 lines back as tidied-up Japanese.
+    @Test fun aBatchAnsweredInJapaneseIsTriedAgainInHalves() = runBlocking {
+        var first = true
+        val cues = translateLines(lines.take(4), { l, _ -> if (first) { first = false; l.map { "ジャパニーズ" } } else l.map { "ko-$it" } })
+        assertEquals(lines.take(4).map { "ko-${it.text}" }, cues.map { it.text })
+    }
+
+    @Test fun aLineThatStaysJapaneseIsLeftOut() = runBlocking {
+        val ja = listOf(JaLine(0, 1000, "あ"), JaLine(1000, 2000, "こ"), JaLine(2000, 3000, "青森・弘前"))
+        val cues = translateLines(ja, { l, _ -> l.map { mapOf("あ" to "あっ", "こ" to "이", "青森・弘前" to "아오모리・히로사키")[it]!! } })
+        assertEquals(listOf(Cue(1000, 2000, "이"), Cue(2000, 3000, "아오모리・히로사키")), cues)
+    }
+
     @Test fun aSingleLineAnsweredInPiecesIsJoined() = runBlocking {
         assertEquals(listOf(Cue(0, 1, "가 나")), translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> listOf("가", "나") }))
         assertTrue(translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> emptyList() }).isEmpty())

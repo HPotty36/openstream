@@ -14,8 +14,9 @@ class TranslationException(message: String) : IOException(message) {
 /**
  * Translates the lines in batches of [batch], each sent with the [context] Japanese lines just before it so a
  * sentence cut between batches still reads right. A blank answer means the line could not be understood; it is
- * left out of the subtitles. Broken-up speech sometimes comes back with two lines merged: a batch whose answer
- * has the wrong number of lines is asked again in halves, and a single line answered in pieces is joined.
+ * left out of the subtitles. Broken-up speech sometimes comes back with two lines merged, or not translated at
+ * all: a batch whose answer has the wrong number of lines or any Japanese in it is asked again in halves. A single
+ * line answered in pieces is joined; one still answered in Japanese is left out.
  */
 suspend fun translateLines(
     lines: List<JaLine>,
@@ -30,17 +31,21 @@ suspend fun translateLines(
         val part = lines.subList(from, to)
         val before = lines.subList(maxOf(0, from - context), from).map { it.text }
         val answers = translate(part.map { it.text }, before)
-        if (answers.size != part.size && part.size > 1) {
+        if ((answers.size != part.size || answers.any(::untranslated)) && part.size > 1) {
             val middle = (from + to) / 2
             ask(from, middle)
             ask(middle, to)
             return
         }
         val fitted = if (answers.size == part.size) answers else listOf(answers.joinToString(" "))
-        part.zip(fitted).forEach { (line, ko) -> if (ko.isNotBlank()) cues += Cue(line.startMs, line.endMs, ko.trim()) }
+        part.zip(fitted).forEach { (line, ko) -> if (ko.isNotBlank() && !untranslated(ko)) cues += Cue(line.startMs, line.endMs, ko.trim()) }
         done += part.size
         onBatch(done)
     }
     for (from in lines.indices step batch) ask(from, minOf(from + batch, lines.size))
     return cues
 }
+
+/** Kana in an answer: it is still Japanese. The middle dot ・ is left alone, as Korean writes it too. */
+private fun untranslated(text: String) =
+    text.any { it in 'ぁ'..'ゟ' || it in '゠'..'ヺ' || it in 'ー'..'ヿ' || it in 'ｦ'..'ﾟ' }
