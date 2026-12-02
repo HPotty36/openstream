@@ -8,16 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Hands out one chunk for every [chunkSec] seconds of sound it was given. */
-class FakeSplitter(chunkSec: Int = 2) : SpeechSplitter {
+class FakeSplitter(chunkSec: Int = 2, private val heard: Boolean = true) : SpeechSplitter {
     private val size = chunkSec * SAMPLE_RATE
     private var taken = 0L
     private var given = 0L
     private val ready = ArrayDeque<SpeechChunk>()
     override fun accept(samples: FloatArray) {
         taken += samples.size
-        while (taken - given >= size) { ready += SpeechChunk(given, FloatArray(size)); given += size }
+        while (taken - given >= size) { ready += SpeechChunk(given, FloatArray(size), heard); given += size }
     }
-    override fun flush() { if (taken > given) { ready += SpeechChunk(given, FloatArray((taken - given).toInt())); given = taken } }
+    override fun flush() { if (taken > given) { ready += SpeechChunk(given, FloatArray((taken - given).toInt()), heard); given = taken } }
     override fun next(): SpeechChunk? = ready.removeFirstOrNull()
     override fun close() {}
 }
@@ -58,6 +58,13 @@ class TranscriberTest {
         val engine = FakeEngine(listOf(TimedToken("こ", 0.1), TimedToken("れ", 0.2)))
         val t = transcribe(pcm(12), Transcript(), engine, FakeSplitter(chunkSec = 6), {}, {})
         assertEquals(listOf(MissedSpan(0, 6000), MissedSpan(6000, 12000)), t.missed)
+    }
+
+    // Sound the detector passed over (crowd noise, music) is still transcribed; that it holds little text is expected.
+    @Test fun soundWithoutDetectedSpeechIsNeverMissed() = runBlocking {
+        val engine = FakeEngine(listOf(TimedToken("う", 0.1), TimedToken("ん", 0.2)))
+        val t = transcribe(pcm(12), Transcript(), engine, FakeSplitter(chunkSec = 6, heard = false), {}, {})
+        assertTrue(t.missed.isEmpty())
     }
 
     @Test fun jsonRoundTrip() {
