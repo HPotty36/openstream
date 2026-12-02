@@ -53,8 +53,8 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 
 ### Playback
 - **Quality**: live streams and replays start at the highest quality the broadcast offers (usually 1080p60); a menu picks a lower one or automatic
-- **Picture-in-picture** when you leave the app while a video plays
-- **Sound only** with the screen off or another app in front
+- **Picture-in-picture** when you leave the app while a video plays; locking the phone keeps the sound going
+- **Sound only** with the screen off or another app in front; while nobody sees the video only its sound is played, so a phone slowed down by a dark screen does not cut it
 - **SponsorBlock** skips sponsor segments on YouTube
 - **Resume** from where you stopped
 - **Playlists**: YouTube, CHZZK and VK channel pages have a playlists tab. Played as a playlist, the next video starts five seconds after one ends; a bar under the video turns autoplay off or jumps to another video. Each playlist remembers how far you got, and saved ones collect in the library
