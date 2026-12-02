@@ -130,8 +130,12 @@ fun SettingsScreen(
                 ) { Text(label) }
             }
         }
-        // The other two choices say what they do in their own name.
-        if (leaveMode == LeaveMode.AUDIO) Note("알림을 펼쳐 정지를 누르면 멈춥니다.")
+        // Each choice says what it does in its own name; these add what the name does not.
+        when (leaveMode) {
+            LeaveMode.PIP -> Note("화면을 잠가도 소리는 계속 나옵니다.")
+            LeaveMode.AUDIO -> Note("알림을 펼쳐 정지를 누르면 멈춥니다.")
+            LeaveMode.PAUSE -> {}
+        }
 
         Spacer(Modifier.height(8.dp))
         Section("알림")
