@@ -35,7 +35,7 @@ suspend fun transcribe(
         state = state.copy(
             doneSamples = end,
             lines = state.lines + splitLines(tokens, endSec),
-            missed = if (isMissed(endSec - startSec, text)) state.missed + MissedSpan(start * 1000 / SAMPLE_RATE, end * 1000 / SAMPLE_RATE) else state.missed,
+            missed = if (chunk.heard && isMissed(endSec - startSec, text)) state.missed + MissedSpan(start * 1000 / SAMPLE_RATE, end * 1000 / SAMPLE_RATE) else state.missed,
         )
         checkpoint(state)
     }

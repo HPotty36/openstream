@@ -15,8 +15,11 @@ interface SpeechEngine : AutoCloseable {
     fun transcribe(samples: FloatArray): List<TimedToken>
 }
 
-/** A stretch of speech; [startSample] counts from the first sample the splitter was given. */
-class SpeechChunk(val startSample: Long, val samples: FloatArray)
+/**
+ * A stretch of speech; [startSample] counts from the first sample the splitter was given. [heard] is false for sound
+ * the detector passed over but that is transcribed anyway.
+ */
+class SpeechChunk(val startSample: Long, val samples: FloatArray, val heard: Boolean = true)
 
 /** Cuts a stream of sound into stretches of speech. */
 interface SpeechSplitter : AutoCloseable {
@@ -121,8 +124,97 @@ class Preroll(
         lastEnd = chunk.startSample + chunk.samples.size
         if (from >= chunk.startSample) return chunk
         val before = FloatArray((chunk.startSample - from).toInt()) { ring[((from + it) % keep).toInt()] }
-        return SpeechChunk(from, before + chunk.samples)
+        return SpeechChunk(from, before + chunk.samples, chunk.heard)
     }
 
     override fun close() = inner.close()
+}
+
+/**
+ * Hands out [inner]'s stretches of speech and, between them, the sound [inner] passed over: over a cheering crowd the
+ * detector misses a commentator the recogniser still understands. Gaps shorter than [minGap] samples are left out; a
+ * longer one goes out in pieces of at most [maxPiece], each cut where the sound is quietest. Sound more than [lag]
+ * samples old that no stretch has claimed goes out without waiting for one, so a long silence needs no more memory.
+ */
+class GapFill(
+    private val inner: SpeechSplitter,
+    private val minGap: Int = SAMPLE_RATE,
+    private val maxPiece: Int = 6 * SAMPLE_RATE,
+    private val lag: Int = 30 * SAMPLE_RATE,
+) : SpeechSplitter {
+    private val block = SAMPLE_RATE
+    private val keep = lag + maxPiece + block
+    private val ring = FloatArray(keep)
+    private var total = 0L
+    private var lastEnd = 0L
+    private val ready = ArrayDeque<SpeechChunk>()
+
+    // Taken in blocks, so the sound from lastEnd on is still in the ring however much arrives at once.
+    override fun accept(samples: FloatArray) {
+        var from = 0
+        while (from < samples.size) {
+            val part = if (from == 0 && samples.size <= block) samples else samples.copyOfRange(from, minOf(from + block, samples.size))
+            for (sample in part) ring[(total++ % keep).toInt()] = sample
+            inner.accept(part)
+            pull()
+            while (total - lag - lastEnd >= maxPiece) piece(total - lag)
+            from += part.size
+        }
+    }
+
+    override fun flush() {
+        inner.flush()
+        pull()
+        gap(total)
+    }
+
+    override fun next(): SpeechChunk? = ready.removeFirstOrNull()
+
+    override fun close() = inner.close()
+
+    private fun pull() {
+        while (true) {
+            val chunk = inner.next() ?: return
+            gap(chunk.startSample)
+            val end = chunk.startSample + chunk.samples.size
+            if (end <= lastEnd) continue
+            val skip = (lastEnd - chunk.startSample).coerceAtLeast(0L).toInt()
+            ready += if (skip == 0) chunk else SpeechChunk(lastEnd, chunk.samples.copyOfRange(skip, chunk.samples.size), chunk.heard)
+            lastEnd = end
+        }
+    }
+
+    private fun gap(until: Long) {
+        if (until - lastEnd < minGap) return
+        while (lastEnd < until) piece(until)
+    }
+
+    /** Hands out the sound from lastEnd up to [until], or up to the quietest point near [maxPiece] if that is further. */
+    private fun piece(until: Long) {
+        val from = lastEnd
+        val to = if (until - from <= maxPiece) until else quietest(maxOf(from + maxPiece / 2, from + maxPiece - 2 * SAMPLE_RATE), from + maxPiece)
+        ready += SpeechChunk(from, FloatArray((to - from).toInt()) { ring[((from + it) % keep).toInt()] }, heard = false)
+        lastEnd = to
+    }
+
+    /** The middle of the quietest 20 ms between [from] and [to]. */
+    private fun quietest(from: Long, to: Long): Long {
+        val frame = SAMPLE_RATE / 50
+        var best = to
+        var least = Double.MAX_VALUE
+        var at = from
+        while (at + frame <= to) {
+            var energy = 0.0
+            for (i in 0 until frame) {
+                val sample = ring[((at + i) % keep).toInt()].toDouble()
+                energy += sample * sample
+            }
+            if (energy < least) {
+                least = energy
+                best = at + frame / 2
+            }
+            at += frame
+        }
+        return best
+    }
 }
