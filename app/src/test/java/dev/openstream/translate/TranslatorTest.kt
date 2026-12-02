@@ -54,6 +54,11 @@ class TranslatorTest {
         assertFalse(subtitlePrompt(emptyList()).contains("Use these"))
     }
 
+    // Seen on the phone: told to read the recognised Japanese by sound, the model once answered with corrected Japanese.
+    @Test fun subtitlePromptAsksForKoreanOnly() {
+        assertTrue(subtitlePrompt(emptyList()).contains("Every element of the reply is Korean; never return the Japanese, even corrected."))
+    }
+
     @Test fun subtitleRequestSendsContextApart() {
         assertEquals("""{"before":["前"],"lines":["高橋","逆転"]}""", subtitleRequest(listOf("高橋", "逆転"), listOf("前")))
     }
