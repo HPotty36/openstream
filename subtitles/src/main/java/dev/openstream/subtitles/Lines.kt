@@ -11,8 +11,9 @@ data class JaLine(val startMs: Long, val endMs: Long, val text: String)
 
 /**
  * Cuts the tokens of one stretch of speech into lines that can stay on screen: a new line starts
- * after a pause, at [maxChars] characters, or before a line would run past [maxSec].
- * [endSec] is where the stretch of speech ends.
+ * after a pause, at [maxChars] characters, or before a line would run past [maxSec], but never leaves
+ * fewer than [minChars] characters on either side. The recogniser times the first and last sounds of
+ * a stretch apart from the rest, so a pause there is not one. [endSec] is where the stretch ends.
  */
 fun splitLines(
     tokens: List<TimedToken>,
@@ -20,15 +21,20 @@ fun splitLines(
     maxSec: Double = 7.0,
     pauseSec: Double = 0.5,
     maxChars: Int = 24,
+    minChars: Int = 3,
 ): List<JaLine> {
+    val kept = tokens.filter { it.text.isNotBlank() }
+    val left = IntArray(kept.size + 1)
+    for (i in kept.indices.reversed()) left[i] = left[i + 1] + kept[i].text.length
     val groups = mutableListOf<MutableList<TimedToken>>()
-    for (token in tokens.filter { it.text.isNotBlank() }) {
+    for ((i, token) in kept.withIndex()) {
         val line = groups.lastOrNull()
         val chars = line?.sumOf { it.text.length } ?: 0
-        val newLine = line == null ||
+        val newLine = line == null || chars >= minChars && left[i] >= minChars && (
             token.startSec - line.last().startSec > pauseSec ||
-            chars >= maxChars ||
-            token.startSec - line.first().startSec >= maxSec - 0.5
+                chars >= maxChars ||
+                token.startSec - line.first().startSec >= maxSec - 0.5
+            )
         if (newLine) groups += mutableListOf(token) else line += token
     }
     return groups.mapIndexed { i, group ->

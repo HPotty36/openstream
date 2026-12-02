@@ -9,15 +9,23 @@ class LinesTest {
     private fun toks(text: String, from: Double, step: Double) = text.mapIndexed { i, c -> TimedToken("$c", from + i * step) }
 
     @Test fun breaksAtAPause() {
-        val lines = splitLines(toks("タイガース", 0.0, 0.1) + toks("逆転", 1.5, 0.1), endSec = 2.0)
-        assertEquals(listOf("タイガース", "逆転"), lines.map { it.text })
+        val lines = splitLines(toks("タイガース", 0.0, 0.1) + toks("逆転です", 1.5, 0.1), endSec = 2.0)
+        assertEquals(listOf("タイガース", "逆転です"), lines.map { it.text })
         assertEquals(JaLine(0, 1000, "タイガース"), lines[0])
         assertEquals(1500L, lines[1].startMs)
         assertEquals(2500L, lines[1].endMs)
     }
 
+    // Seen on the phone: the first and last sounds of a stretch come timed apart from the rest, and a pause cut them
+    // off ("逆転" + "先" | "発の伊藤が…まし" | "た"), so they went into the neighbouring lines or were lost.
+    @Test fun aPauseNeverCutsAScrapOffEitherEnd() {
+        val tokens = toks("先", 0.0, 0.1) + toks("発の伊藤がはじき返していきまし", 0.7, 0.1) + toks("た", 3.0, 0.1)
+        assertEquals(listOf("先発の伊藤がはじき返していきました"), splitLines(tokens, endSec = 3.5).map { it.text })
+    }
+
     @Test fun breaksAt24Characters() {
         assertEquals(listOf(24, 6), splitLines(toks("あ".repeat(30), 0.0, 0.1), 3.0).map { it.text.length })
+        assertEquals(listOf(26), splitLines(toks("あ".repeat(26), 0.0, 0.1), 3.0).map { it.text.length })
     }
 
     @Test fun neverLongerThan7Seconds() {
