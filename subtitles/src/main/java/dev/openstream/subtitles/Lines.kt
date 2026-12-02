@@ -1,5 +1,6 @@
 package dev.openstream.subtitles
 
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToLong
 
@@ -10,10 +11,11 @@ data class TimedToken(val text: String, val startSec: Double)
 data class JaLine(val startMs: Long, val endMs: Long, val text: String)
 
 /**
- * Cuts the tokens of one stretch of speech into lines that can stay on screen: a new line starts
- * after a pause, at [maxChars] characters, or before a line would run past [maxSec], but never leaves
- * fewer than [minChars] characters on either side. The recogniser times the first and last sounds of
- * a stretch apart from the rest, so a pause there is not one. [endSec] is where the stretch ends.
+ * Cuts the tokens of one stretch of speech into lines that can stay on screen. A new line starts after
+ * a pause, but never leaves fewer than [minChars] characters on either side: the recogniser times the
+ * first and last sounds of a stretch apart from the rest, so a pause there is not one. A line of more
+ * than [maxChars] characters, or one that would run past [maxSec], is then cut where a word most likely
+ * ends. [endSec] is where the stretch ends.
  */
 fun splitLines(
     tokens: List<TimedToken>,
@@ -23,20 +25,17 @@ fun splitLines(
     maxChars: Int = 24,
     minChars: Int = 3,
 ): List<JaLine> {
-    val kept = tokens.filter { it.text.isNotBlank() }
+    val kept = settled(tokens.filter { it.text.isNotBlank() }, pauseSec, minChars)
     val left = IntArray(kept.size + 1)
     for (i in kept.indices.reversed()) left[i] = left[i + 1] + kept[i].text.length
-    val groups = mutableListOf<MutableList<TimedToken>>()
+    val pauses = mutableListOf<MutableList<TimedToken>>()
     for ((i, token) in kept.withIndex()) {
-        val line = groups.lastOrNull()
-        val chars = line?.sumOf { it.text.length } ?: 0
-        val newLine = line == null || chars >= minChars && left[i] >= minChars && (
-            token.startSec - line.last().startSec > pauseSec ||
-                chars >= maxChars ||
-                token.startSec - line.first().startSec >= maxSec - 0.5
-            )
-        if (newLine) groups += mutableListOf(token) else line += token
+        val line = pauses.lastOrNull()
+        val newLine = line == null ||
+            chars(line) >= minChars && left[i] >= minChars && token.startSec - line.last().startSec > pauseSec
+        if (newLine) pauses += mutableListOf(token) else line += token
     }
+    val groups = pauses.flatMap { fit(it, maxSec - 0.5, maxChars, minChars) }
     return groups.mapIndexed { i, group ->
         val start = group.first().startSec
         val next = groups.getOrNull(i + 1)?.first()?.startSec
@@ -47,11 +46,84 @@ fun splitLines(
 }
 
 /**
+ * The recogniser times the first sounds of a stretch at its very start and the last ones at its very end, apart from
+ * the rest. Up to [minChars] characters set off by a pause at either end are moved next to the rest.
+ */
+private fun settled(tokens: List<TimedToken>, pauseSec: Double, minChars: Int): List<TimedToken> {
+    val step = 0.15
+    val out = tokens.toMutableList()
+    var chars = 0
+    var head = 0
+    for (k in 1 until out.size) {
+        chars += out[k - 1].text.length
+        if (chars > minChars) break
+        if (out[k].startSec - out[k - 1].startSec > pauseSec) head = k
+    }
+    for (j in 0 until head) out[j] = out[j].copy(startSec = out[head].startSec - step * (head - j))
+    chars = 0
+    var tail = out.size
+    for (k in out.size - 1 downTo 1) {
+        chars += out[k].text.length
+        if (chars > minChars) break
+        if (out[k].startSec - out[k - 1].startSec > pauseSec) tail = k
+    }
+    for (j in tail until out.size) out[j] = out[j].copy(startSec = out[tail - 1].startSec + step * (j - tail + 1))
+    return out
+}
+
+/**
+ * A line too long to read in one go is cut in two where a word most likely ends, near the middle, and each half
+ * again if need be. Neither half has fewer than [minChars] characters.
+ */
+private fun fit(line: List<TimedToken>, spanSec: Double, maxChars: Int, minChars: Int): List<List<TimedToken>> {
+    val total = chars(line)
+    if (total <= maxChars && line.last().startSec - line.first().startSec < spanSec) return listOf(line)
+    var best = -1
+    var bestScore = Double.NEGATIVE_INFINITY
+    var before = 0
+    for (i in 1 until line.size) {
+        before += line[i - 1].text.length
+        if (before < minChars || total - before < minChars) continue
+        val score = wordEnd(line[i - 1], line[i]) - 2.0 * abs(2 * before - total) / total
+        if (score > bestScore) {
+            bestScore = score
+            best = i
+        }
+    }
+    if (best < 0) return listOf(line)
+    return fit(line.subList(0, best), spanSec, maxChars, minChars) + fit(line.subList(best, line.size), spanSec, maxChars, minChars)
+}
+
+/**
+ * How likely a word ends between two recognised characters. Japanese has no spaces, so this goes by the kind of
+ * character: a run of kanji or of katakana is one word, a small kana or ー or ん never starts one, kana after a
+ * particle or a sentence end (た, す, ね) usually does. A short silence between them counts for it too.
+ */
+private fun wordEnd(before: TimedToken, after: TimedToken): Double {
+    val a = before.text.last()
+    val b = after.text.first()
+    var score = 0.0
+    if (b in "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーんン") score -= 10
+    if (kanji(a) && kanji(b) || katakana(a) && katakana(b)) score -= 3
+    if (hiragana(a) && (kanji(b) || katakana(b))) score += 2
+    if (a in "たすね") score += 1
+    return score + ((after.startSec - before.startSec - 0.15) * 5).coerceIn(0.0, 2.5)
+}
+
+private fun hiragana(c: Char) = c in 'ぁ'..'ゟ'
+
+private fun katakana(c: Char) = c in '゠'..'ヿ' || c in 'ｦ'..'ﾟ'
+
+private fun kanji(c: Char) = c in '一'..'鿿' || c in '㐀'..'䶿' || c == '々'
+
+private fun chars(tokens: List<TimedToken>) = tokens.sumOf { it.text.length }
+
+/**
  * A line of fewer than [minChars] characters is mostly a scrap of a word: it joins the next line when that
  * starts within [joinGapMs], else the previous one when that ended within [joinGapMs], else it goes. A join that
  * would keep a line on screen longer than [maxMs] is not made.
  */
-fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 500, maxMs: Long = 7000): List<JaLine> {
+fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000, maxMs: Long = 7000): List<JaLine> {
     val out = mutableListOf<JaLine>()
     var carried: JaLine? = null
     for ((i, original) in lines.withIndex()) {
