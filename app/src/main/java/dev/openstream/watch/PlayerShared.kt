@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -83,9 +84,23 @@ fun PlayerHousekeeping(
 
     val mode by rememberUpdatedState(leaveMode)
     val name by rememberUpdatedState(title)
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (mode != LeaveMode.AUDIO) player.pause() }
-    // The service starts while the app is still in front: Android refuses to start one from the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { if (mode == LeaveMode.AUDIO && player.isPlaying) PlaybackService.start(context, name) }
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    // Locking the phone stops the screen too; only leaving the app with the screen on counts as leaving (see pausesWhenStopped).
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (pausesWhenStopped(mode, screenOn = power.isInteractive)) {
+            player.pause()
+            PlaybackService.stop(context)
+        } else {
+            // Only the sound goes on; the picture comes back when the screen is seen again.
+            player.trackSelectionParameters = player.trackSelectionParameters.withPicture(false)
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        player.trackSelectionParameters = player.trackSelectionParameters.withPicture(true)
+    }
+    // The service starts while the app is still in front, also on the way into the small window, which may be locked later:
+    // Android refuses to start one from the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { if (holdsOnWhenPaused(mode) && player.isPlaying) PlaybackService.start(context, name) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { PlaybackService.stop(context) }
 
     val fullscreenKey by rememberUpdatedState(onFullscreenKey)
