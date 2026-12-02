@@ -67,6 +67,108 @@ class TranscriberTest {
         assertTrue(t.missed.isEmpty())
     }
 
+    // The recogniser fails on a few samples ("Invalid input shape"), and that failed the whole job.
+    @Test fun soundTooShortToRecogniseGivesNoText() = runBlocking {
+        val tiny = object : SpeechSplitter {
+            private var ready: SpeechChunk? = null
+            override fun accept(samples: FloatArray) {}
+            override fun flush() { ready = SpeechChunk(0, FloatArray(100)) }
+            override fun next() = ready.also { ready = null }
+            override fun close() {}
+        }
+        val picky = object : SpeechEngine {
+            override fun transcribe(samples: FloatArray): List<TimedToken> {
+                check(samples.size >= SAMPLE_RATE / 10) { "Invalid input shape" }
+                return listOf(TimedToken("あ", 0.0))
+            }
+            override fun close() {}
+        }
+        val t = transcribe(pcm(1), Transcript(), picky, tiny, {}, {})
+        assertTrue(t.complete)
+        assertTrue(t.lines.isEmpty())
+    }
+
+    /** Hands out one stretch of [seconds], the first [leadIn] samples of it sound from before the detected speech. */
+    private fun oneStretch(seconds: Int, leadIn: Int) = object : SpeechSplitter {
+        private var ready: SpeechChunk? = null
+        override fun accept(samples: FloatArray) {}
+        override fun flush() { ready = SpeechChunk(0, FloatArray(seconds * SAMPLE_RATE), leadIn = leadIn) }
+        override fun next() = ready.also { ready = null }
+        override fun close() {}
+    }
+
+    /** Answers with [alone] for the stretch on its own and [withLeadIn] for it with the sound before it. */
+    private class TwoReadings(val aloneSize: Int, val alone: List<TimedToken>, val withLeadIn: List<TimedToken>) : SpeechEngine {
+        val calls = mutableListOf<Int>()
+        override fun transcribe(samples: FloatArray): List<TimedToken> {
+            calls += samples.size
+            return if (samples.size == aloneSize) alone else withLeadIn
+        }
+        override fun close() {}
+    }
+
+    private fun toks(text: String, from: Double, step: Double = 0.1) = text.mapIndexed { i, c -> TimedToken("$c", from + i * step) }
+
+    // Seen on the phone: read alone, a stretch over crowd noise lost its first seconds (only "センターの前に落ちました",
+    // starting late); read with the second before it, it came out whole. Other stretches lost words that way.
+    @Test fun aStretchThatStartsLateIsReadAgainWithTheSoundBeforeIt() = runBlocking {
+        val engine = TwoReadings(2 * SAMPLE_RATE, toks("セ", 0.0) + toks("ンターの前に落ちました", 1.6), toks("スチュワートの当たりですがセンターの前に落ちました", 0.5))
+        val t = transcribe(pcm(3), Transcript(), engine, oneStretch(3, SAMPLE_RATE), {}, {})
+        assertEquals(listOf(2 * SAMPLE_RATE, 3 * SAMPLE_RATE), engine.calls)
+        assertEquals("スチュワートの当たりですがセンターの前に落ちました", t.lines.joinToString("") { it.text })
+        assertEquals(500L, t.lines.first().startMs)
+    }
+
+    @Test fun aStretchThatStartsRightIsReadOnce() = runBlocking {
+        val engine = TwoReadings(2 * SAMPLE_RATE, toks("高橋が打った", 0.1), toks("x", 0.0))
+        val t = transcribe(pcm(3), Transcript(), engine, oneStretch(3, SAMPLE_RATE), {}, {})
+        assertEquals(listOf(2 * SAMPLE_RATE), engine.calls)
+        assertEquals("高橋が打った", t.lines.single().text)
+        assertEquals(1100L, t.lines.single().startMs)
+    }
+
+    // Seen on the phone: read with the sound before it, "フェアですワンバウンドして…" lost フェアです.
+    @Test fun theReadingThatHeardMoreIsKept() = runBlocking {
+        val engine = TwoReadings(2 * SAMPLE_RATE, toks("フ", 0.0) + toks("ェアですワンバウンド", 1.4), toks("ワンバウンド", 1.5))
+        val t = transcribe(pcm(3), Transcript(), engine, oneStretch(3, SAMPLE_RATE), {}, {})
+        assertEquals(2, engine.calls.size)
+        assertEquals("フェアですワンバウンド", t.lines.joinToString("") { it.text })
+    }
+
+    // Seen on the phone: the reading with the sound before it won only by what it heard there, misheard: "五点目が" came
+    // out as "同点" (a tie) in front of the same "入りました". Only what each heard in the stretch itself counts.
+    @Test fun whatWasHeardBeforeTheStretchDoesNotCount() = runBlocking {
+        val engine = TwoReadings(2 * SAMPLE_RATE, toks("入", 0.0) + toks("りました", 1.2), toks("同点", 0.2) + toks("入りました", 1.0))
+        val t = transcribe(pcm(3), Transcript(), engine, oneStretch(3, SAMPLE_RATE), {}, {})
+        assertEquals(2, engine.calls.size)
+        assertEquals("入りました", t.lines.joinToString("") { it.text })
+    }
+
+    // A lead-in reaches back over the end of the gap before it; when the reading with it is kept, it replaces what the
+    // gap's own reading heard there, so nothing is said twice.
+    @Test fun aReadingWithTheLeadInReplacesTheGapsEnd() = runBlocking {
+        val splitter = object : SpeechSplitter {
+            private val ready = ArrayDeque<SpeechChunk>()
+            override fun accept(samples: FloatArray) {}
+            override fun flush() {
+                ready += SpeechChunk(0, FloatArray(40_000), heard = false)
+                ready += SpeechChunk(24_000, FloatArray(48_000), leadIn = 16_000)
+            }
+            override fun next() = ready.removeFirstOrNull()
+            override fun close() {}
+        }
+        val engine = object : SpeechEngine {
+            override fun transcribe(samples: FloatArray) = when (samples.size) {
+                40_000 -> toks("ここで", 1.7)
+                32_000 -> toks("セ", 0.0) + toks("ンター", 1.5)
+                else -> toks("ここでピッチャーの金丸にセンターの前", 0.2)
+            }
+            override fun close() {}
+        }
+        val t = transcribe(pcm(5), Transcript(), engine, splitter, {}, {})
+        assertEquals("ここでピッチャーの金丸にセンターの前", t.lines.joinToString("") { it.text })
+    }
+
     @Test fun jsonRoundTrip() {
         val t = Transcript(5, true, listOf(JaLine(1, 2, "\"高\"")), listOf(MissedSpan(3, 4)))
         assertEquals(t, transcriptOf(t.toJson()))
