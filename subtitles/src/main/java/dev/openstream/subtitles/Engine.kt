@@ -17,9 +17,10 @@ interface SpeechEngine : AutoCloseable {
 
 /**
  * A stretch of speech; [startSample] counts from the first sample the splitter was given. [heard] is false for sound
- * the detector passed over but that is transcribed anyway.
+ * the detector passed over but that is transcribed anyway. The first [leadIn] samples are sound from just before the
+ * detected speech, there to be read with it when the speech alone comes out with its start missing.
  */
-class SpeechChunk(val startSample: Long, val samples: FloatArray, val heard: Boolean = true)
+class SpeechChunk(val startSample: Long, val samples: FloatArray, val heard: Boolean = true, val leadIn: Int = 0)
 
 /** Cuts a stream of sound into stretches of speech. */
 interface SpeechSplitter : AutoCloseable {
@@ -132,21 +133,26 @@ class Preroll(
 
 /**
  * Hands out [inner]'s stretches of speech and, between them, the sound [inner] passed over: over a cheering crowd the
- * detector misses a commentator the recogniser still understands. Gaps shorter than [minGap] samples are left out; a
- * longer one goes out in pieces of at most [maxPiece], each cut where the sound is quietest. Sound more than [lag]
- * samples old that no stretch has claimed goes out without waiting for one, so a long silence needs no more memory.
+ * detector misses a commentator the recogniser still understands, best in long pieces. A gap of at least [minGap]
+ * samples goes out whole, up to the stretch, in pieces of at most [maxPiece], each cut where the sound is quietest:
+ * cut anywhere else, a word at the cut was misheard. Each stretch also carries up to [minGap] samples of the sound
+ * before it as [SpeechChunk.leadIn], from where that is quietest and never reaching into the stretch before; for a
+ * long gap that sound went out with the gap too. Sound more than [lag] samples old that no stretch has claimed goes
+ * out without waiting for one, so a long silence needs no more memory.
  */
 class GapFill(
     private val inner: SpeechSplitter,
     private val minGap: Int = SAMPLE_RATE,
-    private val maxPiece: Int = 6 * SAMPLE_RATE,
+    private val maxPiece: Int = 20 * SAMPLE_RATE,
     private val lag: Int = 30 * SAMPLE_RATE,
 ) : SpeechSplitter {
     private val block = SAMPLE_RATE
-    private val keep = lag + maxPiece + block
+    private val minPiece = SAMPLE_RATE / 4
+    private val keep = lag + maxPiece + block + minGap
     private val ring = FloatArray(keep)
     private var total = 0L
     private var lastEnd = 0L
+    private var lastStretchEnd = 0L
     private val ready = ArrayDeque<SpeechChunk>()
 
     // Taken in blocks, so the sound from lastEnd on is still in the ring however much arrives at once.
@@ -165,7 +171,7 @@ class GapFill(
     override fun flush() {
         inner.flush()
         pull()
-        gap(total)
+        if (total - lastEnd >= minGap) gap(total)
     }
 
     override fun next(): SpeechChunk? = ready.removeFirstOrNull()
@@ -175,24 +181,31 @@ class GapFill(
     private fun pull() {
         while (true) {
             val chunk = inner.next() ?: return
-            gap(chunk.startSample)
             val end = chunk.startSample + chunk.samples.size
             if (end <= lastEnd) continue
-            val skip = (lastEnd - chunk.startSample).coerceAtLeast(0L).toInt()
-            ready += if (skip == 0) chunk else SpeechChunk(lastEnd, chunk.samples.copyOfRange(skip, chunk.samples.size), chunk.heard)
+            val start = maxOf(chunk.startSample, lastEnd)
+            if (start - lastEnd >= minGap) gap(start)
+            val from = quietest(maxOf(start - minGap, lastStretchEnd, total - keep, 0L), start)
+            val before = FloatArray((start - from).toInt()) { ring[((from + it) % keep).toInt()] }
+            val speech = chunk.samples.copyOfRange((start - chunk.startSample).toInt(), chunk.samples.size)
+            ready += SpeechChunk(from, before + speech, chunk.heard, leadIn = before.size)
             lastEnd = end
+            lastStretchEnd = end
         }
     }
 
     private fun gap(until: Long) {
-        if (until - lastEnd < minGap) return
         while (lastEnd < until) piece(until)
     }
 
-    /** Hands out the sound from lastEnd up to [until], or up to the quietest point near [maxPiece] if that is further. */
+    /**
+     * Hands out the sound from lastEnd up to [until], or up to the quietest point near [maxPiece] if that is further.
+     * What would be left is never a scrap: the recogniser fails on a few samples.
+     */
     private fun piece(until: Long) {
         val from = lastEnd
-        val to = if (until - from <= maxPiece) until else quietest(maxOf(from + maxPiece / 2, from + maxPiece - 2 * SAMPLE_RATE), from + maxPiece)
+        var to = if (until - from <= maxPiece) until else quietest(maxOf(from + maxPiece / 2, from + maxPiece - 2 * SAMPLE_RATE), from + maxPiece)
+        if (until - to < minPiece) to = until
         ready += SpeechChunk(from, FloatArray((to - from).toInt()) { ring[((from + it) % keep).toInt()] }, heard = false)
         lastEnd = to
     }
