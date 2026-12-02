@@ -14,6 +14,7 @@ import dev.openstream.settings.SecretStore
 import dev.openstream.subtitles.AudioExtractor
 import dev.openstream.subtitles.JobStore
 import dev.openstream.subtitles.ModelFiles
+import dev.openstream.subtitles.Preroll
 import dev.openstream.subtitles.ReazonSpeechEngine
 import dev.openstream.subtitles.SileroSplitter
 import dev.openstream.subtitles.Stage
@@ -74,7 +75,7 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             models = models,
             extract = { uri, out, progress -> AudioExtractor(this).extract(Uri.parse(uri), out, progress) },
             engine = { hotwords -> ReazonSpeechEngine(models.dir, hotwords) },
-            splitter = { SileroSplitter(models.file("silero_vad.onnx")) },
+            splitter = { Preroll(SileroSplitter(models.file("silero_vad.onnx"))) },
             glossary = { library.glossary() },
             translate = translator::translateSubtitles,
             publish = subtitleFiles::publish,

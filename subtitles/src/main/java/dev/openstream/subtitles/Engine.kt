@@ -93,3 +93,36 @@ class SileroSplitter(model: File) : SpeechSplitter {
 
     override fun close() = vad.release()
 }
+
+/**
+ * Hands out [inner]'s stretches of speech with [preroll] samples of the sound just before each one: the detector
+ * notices speech a little late, which cut the first sound off a sentence after a pause. A stretch never reaches back
+ * into the one before it. The last [keep] samples are remembered, more than the longest wait for a stretch.
+ */
+class Preroll(
+    private val inner: SpeechSplitter,
+    private val preroll: Int = 6400,
+    private val keep: Int = 16 * SAMPLE_RATE,
+) : SpeechSplitter {
+    private val ring = FloatArray(keep)
+    private var total = 0L
+    private var lastEnd = 0L
+
+    override fun accept(samples: FloatArray) {
+        for (sample in samples) ring[(total++ % keep).toInt()] = sample
+        inner.accept(samples)
+    }
+
+    override fun flush() = inner.flush()
+
+    override fun next(): SpeechChunk? {
+        val chunk = inner.next() ?: return null
+        val from = maxOf(chunk.startSample - preroll, lastEnd, total - keep, 0L)
+        lastEnd = chunk.startSample + chunk.samples.size
+        if (from >= chunk.startSample) return chunk
+        val before = FloatArray((chunk.startSample - from).toInt()) { ring[((from + it) % keep).toInt()] }
+        return SpeechChunk(from, before + chunk.samples)
+    }
+
+    override fun close() = inner.close()
+}
