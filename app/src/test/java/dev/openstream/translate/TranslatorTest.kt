@@ -59,6 +59,26 @@ class TranslatorTest {
         assertTrue(subtitlePrompt(emptyList()).contains("Every element of the reply is Korean; never return the Japanese, even corrected."))
     }
 
+    // Seen on the phone: 背番号九十 (uniform number 90) came out as 등번호 9번.
+    @Test fun subtitlePromptReadsKanjiNumbers() {
+        assertTrue(subtitlePrompt(emptyList()).contains("Numbers come written in kanji: 九十 is 90, 二十三 is 23."))
+    }
+
+    // Seen on the phone: the same pitcher came out as 도고 in one batch and 토고 in another.
+    @Test fun subtitlePromptSpellsJapaneseNamesOneWay() {
+        assertTrue(subtitlePrompt(emptyList()).contains("A name starting with a k or t sound takes ㄱ or ㄷ (戸郷 도고, 加藤 가토); spell each name the same way every time."))
+    }
+
+    // Seen on the phone: "なかなかサインが決まらないという" + "シーンもありましたが" became "…상황도 있었지만" + "장면도 있었는데".
+    @Test fun subtitlePromptKeepsASentenceRunningAcrossLines() {
+        assertTrue(subtitlePrompt(emptyList()).contains("A sentence often runs across lines: translate only what each line says, so the Korean reads on from one line to the next without saying anything twice."))
+    }
+
+    // Seen on the phone: 二塁間 became "2루 간", 序盤 "3회 초", 引っ張って "끌고 가며".
+    @Test fun subtitlePromptKnowsBaseballTerms() {
+        assertTrue(subtitlePrompt(emptyList()).contains("二塁間 1·2루간, 三遊間 3·유간, 序盤 초반, 引っ張る 당겨 치다, ピッチャー返し 투수 강습 타구, 二巡目 타순 두 바퀴째"))
+    }
+
     @Test fun subtitleRequestSendsContextApart() {
         assertEquals("""{"before":["前"],"lines":["高橋","逆転"]}""", subtitleRequest(listOf("高橋", "逆転"), listOf("前")))
     }
