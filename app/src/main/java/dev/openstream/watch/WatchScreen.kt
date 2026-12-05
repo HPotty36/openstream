@@ -41,6 +41,16 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.saveable.rememberSaveable
+import android.view.View
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.draw.clip
@@ -480,6 +490,7 @@ fun WatchScreen(
         if (tabletNow) fullscreenChosen = !fullscreenChosen
     }
 
+    var controlsShown by remember { mutableStateOf(false) }
     val playerBox: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier.background(Color.Black)) {
             AndroidView(
@@ -488,6 +499,7 @@ fun WatchScreen(
                         this.player = player
                         setShowNextButton(false)
                         setShowPreviousButton(false)
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> controlsShown = visibility == View.VISIBLE })
                         setFullscreenButtonClickListener { full ->
                             if (tabletNow) fullscreenChosen = full
                             else (it as? Activity)?.requestedOrientation =
@@ -565,8 +577,35 @@ fun WatchScreen(
             (target.itemId == shown.id || youtubeVideoId(target.itemId)?.let { it == youtubeVideoId(shown.id) } == true)
         if (same) (target as LinkTarget.Video).startMs?.let { seekTo?.invoke(it) } else onLink(url)
     }
+    // One connection to a broadcast's chat, kept while the phone turns between this page and full screen.
+    val chat = if (shown.kind == ItemKind.LIVE && !pip) rememberChatState(platform, shown, translator) else null
+    var chatBeside by rememberSaveable { mutableStateOf(true) }
     when {
-        pip || fullscreen -> playerBox(Modifier.fillMaxSize())
+        pip -> playerBox(Modifier.fillMaxSize())
+        // Full screen keeps a broadcast's chat beside the picture, unless it was put away.
+        fullscreen -> Row(Modifier.fillMaxSize().background(Color.Black)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                playerBox(Modifier.fillMaxSize())
+                // Put away, the chat comes back from a button that shows along with the player's controls.
+                if (chat != null && !chatBeside && controlsShown) {
+                    IconButton(
+                        onClick = { chatBeside = true },
+                        modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.displayCutout).padding(8.dp)
+                            .background(Color(0x99000000), CircleShape),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = "채팅 보기", tint = Color.White)
+                    }
+                }
+            }
+            if (chat != null && chatBeside) {
+                Chat(
+                    chat, settings,
+                    Modifier.width(300.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End)),
+                    onHide = { chatBeside = false },
+                ) {}
+            }
+        }
         // Wide window: the video and its description on the left, the comments in their own column.
         layout.wide -> Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Column(Modifier.weight(1.7f).fillMaxHeight().verticalScroll(rememberScrollState())) {
@@ -577,7 +616,7 @@ fun WatchScreen(
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 playlistBar()
-                if (shown.kind == ItemKind.LIVE) Chat(platform, shown, translator, settings, Modifier.fillMaxWidth().weight(1f)) {}
+                if (chat != null) Chat(chat, settings, Modifier.fillMaxWidth().weight(1f)) {}
                 else Comments(platform, shown, translator, settings, Modifier.fillMaxWidth().weight(1f), onSeek = seekTo, onLink = openLink) {}
             }
         }
@@ -589,7 +628,7 @@ fun WatchScreen(
                 Header(shown, playback, source, { source = it }, qualityMenu, seekTo, openLink, chapters, chapterIndex, onChannel, subscribed, toggleSubscribed, later, toggleLater, downloadOptions, position = { player.currentPosition }) { onDownload(shown, it) }
                 HorizontalDivider()
             }
-            if (shown.kind == ItemKind.LIVE) Chat(platform, shown, translator, settings, Modifier.fillMaxSize().navigationBarsPadding(), header)
+            if (chat != null) Chat(chat, settings, Modifier.fillMaxSize().navigationBarsPadding(), header = header)
             else Comments(platform, shown, translator, settings, Modifier.fillMaxSize().navigationBarsPadding(), seekTo, openLink, header)
         }
     }

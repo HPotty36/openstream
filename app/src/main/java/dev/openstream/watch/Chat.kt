@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,59 +55,77 @@ private const val KEPT = 300
 private const val ROUND_MS = 3_000L
 private const val ROUND_SIZE = 20
 
-/** The chat of a live broadcast, read-only. Follows the newest message unless the reader scrolled up. */
+/** A live broadcast's chat as it comes in, with its translations; one per broadcast, whichever layout shows it. */
+class ChatState {
+    val messages = mutableStateListOf<ChatMessage>()
+    var status by mutableStateOf<String?>("새 채팅을 기다리는 중입니다.")
+    var translating by mutableStateOf(false)
+    var translateError by mutableStateOf<String?>(null)
+    val translations = mutableStateMapOf<String, String>()
+}
+
+/**
+ * Connects to [item]'s chat and keeps it while this stays composed, so turning the phone to watch full screen
+ * keeps what came in so far.
+ */
 @Composable
-fun Chat(
-    platform: StreamingPlatform,
-    item: StreamItem,
-    translator: Translator,
-    settings: AppSettings,
-    modifier: Modifier,
-    header: @Composable () -> Unit,
-) {
-    val messages = remember(item.id) { mutableStateListOf<ChatMessage>() }
-    var status by remember(item.id) { mutableStateOf<String?>("새 채팅을 기다리는 중입니다.") }
+fun rememberChatState(platform: StreamingPlatform, item: StreamItem, translator: Translator): ChatState {
+    val state = remember(item.id) { ChatState() }
     LaunchedEffect(item.id) {
         try {
             platform.liveChat(item.id).collect { message ->
-                status = null
-                if (messages.size >= KEPT) messages.removeRange(0, KEPT / 5)
-                messages.add(message)
+                state.status = null
+                if (state.messages.size >= KEPT) state.messages.removeRange(0, KEPT / 5)
+                state.messages.add(message)
             }
-            status = "채팅이 끝났습니다."
+            state.status = "채팅이 끝났습니다."
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            status = "채팅에 연결하지 못했습니다."
+            state.status = "채팅에 연결하지 못했습니다."
         }
     }
-
-    val keyHint by settings.apiKeyHint.collectAsState()
-    var translating by rememberSaveable(item.id) { mutableStateOf(false) }
-    var translateError by remember(item.id) { mutableStateOf<String?>(null) }
-    val translations = remember(item.id) { mutableStateMapOf<String, String>() }
-    LaunchedEffect(translating) {
-        if (!translating) return@LaunchedEffect
-        translateError = null
+    LaunchedEffect(state, state.translating) {
+        if (!state.translating) return@LaunchedEffect
+        state.translateError = null
         while (true) {
             // Words only: emote names are not language, and a message of emotes has nothing to translate.
-            val batch = messages.takeLast(ROUND_SIZE * 2).map { it.words }.distinct()
-                .filter { needsTranslation(it) && it !in translations }.takeLast(ROUND_SIZE)
+            val batch = state.messages.takeLast(ROUND_SIZE * 2).map { it.words }.distinct()
+                .filter { needsTranslation(it) && it !in state.translations }.takeLast(ROUND_SIZE)
             if (batch.isNotEmpty()) {
                 try {
-                    batch.zip(translator.translate(batch)).forEach { (from, to) -> translations[from] = to }
+                    batch.zip(translator.translate(batch)).forEach { (from, to) -> state.translations[from] = to }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Stop instead of repeating a request that keeps failing.
-                    translateError = e.message ?: "번역하지 못했습니다."
-                    translating = false
+                    state.translateError = e.message ?: "번역하지 못했습니다."
+                    state.translating = false
                     return@LaunchedEffect
                 }
             }
             delay(ROUND_MS)
         }
     }
+    return state
+}
+
+/**
+ * The chat of a live broadcast, read-only. Follows the newest message unless the reader scrolled up.
+ * With [onHide] its title row offers to put it away.
+ */
+@Composable
+fun Chat(
+    state: ChatState,
+    settings: AppSettings,
+    modifier: Modifier,
+    onHide: (() -> Unit)? = null,
+    header: @Composable () -> Unit,
+) {
+    val messages = state.messages
+    val translations = state.translations
+    val translating = state.translating
+    val keyHint by settings.apiKeyHint.collectAsState()
 
     val list = rememberLazyListState()
     LaunchedEffect(messages.size, translations.size) {
@@ -122,10 +139,11 @@ fun Chat(
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("채팅", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
                 if (keyHint != null) {
-                    TextButton(onClick = { translating = !translating }) { Text(if (translating) "번역 끄기" else "번역 켜기") }
+                    TextButton(onClick = { state.translating = !translating }) { Text(if (translating) "번역 끄기" else "번역 켜기") }
                 }
+                if (onHide != null) TextButton(onClick = onHide) { Text("숨기기") }
             }
-            translateError?.let {
+            state.translateError?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
@@ -145,7 +163,7 @@ fun Chat(
                 }
             }
         }
-        status?.let {
+        state.status?.let {
             item {
                 Text(
                     it,

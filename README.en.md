@@ -53,6 +53,7 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 
 ### Playback
 - **Quality**: live streams and replays start at the highest quality the broadcast offers (usually 1080p60); a menu picks a lower one or automatic
+- **Chat in full screen**: a live stream watched full screen keeps its chat beside the picture; hidden, it comes back from a button at the top right of the video
 - **Picture-in-picture** when you leave the app while a video plays; locking the phone keeps the sound going
 - **Sound only** with the screen off or another app in front; while nobody sees the video only its sound is played, so a phone slowed down by a dark screen does not cut it
 - **SponsorBlock** skips sponsor segments on YouTube
