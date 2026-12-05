@@ -76,13 +76,6 @@ private const val SYSTEM_NAMES = """You turn names of video channels and streame
 $ARRAY_RULES
 Use the Korean name Korean viewers already know when there is one. Otherwise write the name in Hangul as it is read, and translate only the parts that are ordinary words. Keep emoji and symbols. A name that is already Korean stays as it is."""
 
-/** Reads the model's reply back into one translation per input. */
-fun parseTranslations(reply: String, expected: Int): List<String> {
-    val items = parseArray(reply)
-    if (items.size != expected) throw TranslationException("번역 결과의 개수가 맞지 않습니다.")
-    return items
-}
-
 /** The JSON array of strings in the model's reply, however long it is. */
 fun parseArray(reply: String): List<String> {
     val start = reply.indexOf('[')
@@ -152,9 +145,22 @@ class Translator(
             parseArray(call(subtitlePrompt(glossary), subtitleRequest(lines, before), subtitleModel))
         }
 
+    /**
+     * One translation per text. The model now and then merges or splits strings; a reply with the wrong count is
+     * asked for again in halves, and a single text answered in pieces is joined back up.
+     */
     private suspend fun request(texts: List<String>, kind: TextKind): List<String> {
         val system = if (kind == TextKind.NAME) SYSTEM_NAMES else SYSTEM
-        return parseTranslations(call(system, JsonArray(texts.map(::JsonPrimitive)).toString(), model), texts.size)
+        val answers = parseArray(call(system, JsonArray(texts.map(::JsonPrimitive)).toString(), model))
+        return when {
+            answers.size == texts.size -> answers
+            texts.size == 1 && answers.isNotEmpty() -> listOf(answers.joinToString("\n"))
+            texts.size == 1 -> throw TranslationException("번역 결과의 개수가 맞지 않습니다.")
+            else -> {
+                val middle = texts.size / 2
+                request(texts.subList(0, middle), kind) + request(texts.subList(middle, texts.size), kind)
+            }
+        }
     }
 
     /**

@@ -108,6 +108,19 @@ class TranslatorRequestsTest {
         assertEquals(listOf("Ülkemize gelip teşekkürler"), api.calls[1])
     }
 
+    // Seen on the phone: one batch of twenty comments came back with the wrong number of strings and all twenty failed.
+    @Test fun aReplyWithTheWrongCountIsAskedForAgainInHalves() = runBlocking {
+        val api = FakeApi { call, texts -> if (call == 1) translated(texts.drop(1).map { "번역 $it" }) else translated(texts.map { "번역 $it" }) }
+        val texts = listOf("one cat", "two cats", "three cats", "four cats")
+        assertEquals(texts.map { "번역 $it" }, translator(api).translate(texts))
+        assertEquals(listOf(texts, texts.take(2), texts.drop(2)), api.calls)
+    }
+
+    @Test fun aSingleTextAnsweredInPiecesIsJoined() = runBlocking {
+        val api = FakeApi { _, _ -> translated(listOf("첫 줄", "둘째 줄")) }
+        assertEquals(listOf("첫 줄\n둘째 줄"), translator(api).translate(listOf("first line\nsecond line")))
+    }
+
     @Test fun aStringThatStaysUntranslatedIsAskedForAgainNextTime() = runBlocking {
         val api = FakeApi { _, texts -> translated(texts) }
         val translator = translator(api)

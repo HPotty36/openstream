@@ -33,7 +33,7 @@ class TranslatorTest {
     }
 
     @Test fun readsTheReplyEvenWithTextAroundIt() {
-        assertEquals(listOf("안녕", "고마워 [진짜]"), parseTranslations("Here:\n[\"안녕\", \"고마워 [진짜]\"]", 2))
+        assertEquals(listOf("안녕", "고마워 [진짜]"), parseArray("Here:\n[\"안녕\", \"고마워 [진짜]\"]"))
     }
 
     // Seen on the phone: claude-haiku-5-5 answers with an empty thinking block before the text.
@@ -83,8 +83,7 @@ class TranslatorTest {
         assertEquals("""{"before":["前"],"lines":["高橋","逆転"]}""", subtitleRequest(listOf("高橋", "逆転"), listOf("前")))
     }
 
-    @Test fun rejectsAReplyOfTheWrongLength() {
-        assertThrows(TranslationException::class.java) { parseTranslations("[\"안녕\"]", 2) }
-        assertThrows(TranslationException::class.java) { parseTranslations("sorry, no", 1) }
+    @Test fun rejectsAReplyWithoutAnArray() {
+        assertThrows(TranslationException::class.java) { parseArray("sorry, no") }
     }
 }
