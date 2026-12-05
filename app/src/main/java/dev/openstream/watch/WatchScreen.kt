@@ -121,8 +121,10 @@ import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
 import dev.openstream.platform.youtube.USER_AGENT
 import dev.openstream.settings.AppSettings
+import dev.openstream.translate.Translation
 import dev.openstream.translate.Translator
 import dev.openstream.translate.needsTranslation
+import dev.openstream.translate.translationOf
 import dev.openstream.translate.TextKind
 import dev.openstream.translate.TranslatableText
 import dev.openstream.translate.autoTranslated
@@ -607,12 +609,6 @@ private fun HideSystemBars(hide: Boolean) {
     }
 }
 
-private sealed interface Translation {
-    data object Loading : Translation
-    data class Done(val text: String) : Translation
-    data class Failed(val message: String) : Translation
-}
-
 @Composable
 private fun Comments(
     platform: StreamingPlatform,
@@ -640,7 +636,7 @@ private fun Comments(
             scope.launch {
                 try {
                     val out = translator.translate(batch)
-                    batch.zip(out).forEach { (from, to) -> translations[from] = Translation.Done(to) }
+                    batch.zip(out).forEach { (from, to) -> translations[from] = translationOf(from, to) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

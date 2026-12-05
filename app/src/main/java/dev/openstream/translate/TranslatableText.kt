@@ -105,8 +105,11 @@ fun TranslatableText(
                     error = null
                     scope.launch {
                         try {
-                            manual = translator!!.translate(listOf(text), kind).first()
-                            choice = true
+                            when (val result = translationOf(text, translator!!.translate(listOf(text), kind).first())) {
+                                is Translation.Done -> { manual = result.text; choice = true }
+                                is Translation.Failed -> error = result.message
+                                Translation.Loading -> {}
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

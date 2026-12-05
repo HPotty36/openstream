@@ -6,6 +6,9 @@ import dev.openstream.subtitles.GlossaryEntry
 import dev.openstream.subtitles.NO_API_KEY_MESSAGE
 import dev.openstream.subtitles.WRONG_API_KEY_MESSAGE
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -21,6 +24,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 
 /** True for text that is mostly not Korean, so a translate button is worth showing. */
 fun needsTranslation(text: String): Boolean {
@@ -92,12 +97,17 @@ fun parseArray(reply: String): List<String> {
 
 /** Translates short texts into Korean with the Anthropic API, using the key the user saved. */
 class Translator(
-    private val client: OkHttpClient,
+    private val send: (Request) -> Response,
     private val apiKey: () -> String?,
     private val model: String = TRANSLATION_MODEL,
     private val subtitleModel: String = SUBTITLE_MODEL,
     private val url: String = "https://api.anthropic.com/v1/messages",
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
+    constructor(client: OkHttpClient, apiKey: () -> String?) : this({ client.newCall(it).execute() }, apiKey)
+
+    private val inFlight = Semaphore(2)
+
     // Kept for as long as the app runs, so reopening a video does not pay for the same comments twice.
     private val cache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 3000
@@ -109,14 +119,29 @@ class Translator(
 
     fun hasKey(): Boolean = apiKey() != null
 
+    /** [texts] in Korean, in the same order; a text that could not be translated comes back as it was. */
     suspend fun translate(texts: List<String>, kind: TextKind = TextKind.TEXT): List<String> = withContext(Dispatchers.IO) {
         val missing = texts.distinct().filter { cached(it, kind) == null }
         if (missing.isNotEmpty()) {
-            val translated = request(missing, kind)
-            synchronized(cache) { missing.zip(translated).forEach { (from, to) -> cache[cacheKey(from, kind)] = to } }
+            val first = missing.zip(request(missing, kind))
+            // A text the model handed back as it was is asked for again on its own, outside the batch that confused it.
+            val unchanged = first.filter { (from, to) -> unchanged(from, to, kind) }.map { it.first }
+            val second = if (unchanged.isEmpty()) emptyList() else try {
+                unchanged.zip(request(unchanged, kind))
+            } catch (e: IOException) {
+                emptyList()
+            }
+            // Only real translations are kept, so a text still unchanged is sent again the next time it is asked for.
+            synchronized(cache) {
+                (first + second).filterNot { (from, to) -> unchanged(from, to, kind) }.forEach { (from, to) -> cache[cacheKey(from, kind)] = to }
+            }
         }
         texts.map { cached(it, kind) ?: it }
     }
+
+    /** True for a foreign text the model gave back as it was; a name may rightly stay the same. */
+    private fun unchanged(from: String, to: String, kind: TextKind) =
+        kind == TextKind.TEXT && needsTranslation(from) && to.trim() == from.trim()
 
     /**
      * Subtitle lines into Korean, with [before] as context only; a line that cannot be understood comes back blank.
@@ -127,13 +152,19 @@ class Translator(
             parseArray(call(subtitlePrompt(glossary), subtitleRequest(lines, before), subtitleModel))
         }
 
-    private fun request(texts: List<String>, kind: TextKind): List<String> {
+    private suspend fun request(texts: List<String>, kind: TextKind): List<String> {
         val system = if (kind == TextKind.NAME) SYSTEM_NAMES else SYSTEM
         return parseTranslations(call(system, JsonArray(texts.map(::JsonPrimitive)).toString(), model), texts.size)
     }
 
-    /** One request to the Anthropic API; the model's reply text. */
-    private fun call(system: String, user: String, model: String): String {
+    /**
+     * One request to the Anthropic API; the model's reply text. At most two are out at once: a burst of requests
+     * from a new key trips the API's rate limits. A rate-limited request waits as long as the API asks, up to three
+     * times, still holding its place so the others wait too.
+     */
+    private suspend fun call(system: String, user: String, model: String): String = inFlight.withPermit { ask(system, user, model) }
+
+    private suspend fun ask(system: String, user: String, model: String): String {
         val key = apiKey() ?: throw TranslationException(NO_API_KEY_MESSAGE)
         val body = buildJsonObject {
             put("model", model)
@@ -151,23 +182,34 @@ class Translator(
             .header("anthropic-version", "2023-06-01")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        client.newCall(request).execute().use { response ->
-            val text = response.body.string()
-            if (!response.isSuccessful) {
-                throw TranslationException(
-                    when (response.code) {
-                        401 -> WRONG_API_KEY_MESSAGE
-                        429 -> "요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요."
-                        else -> runCatching {
-                            Json.parseToJsonElement(text).jsonObject.getValue("error").jsonObject.getValue("message").jsonPrimitive.content
-                        }.getOrDefault("번역 요청이 실패했습니다 (${response.code}).")
-                    },
-                )
+        var retries = 0
+        while (true) {
+            val waitMs = send(request).use { response ->
+                val text = response.body.string()
+                if (response.isSuccessful) return replyText(text)
+                val error = runCatching { Json.parseToJsonElement(text).jsonObject.getValue("error").jsonObject }.getOrNull()
+                val code = error?.get("details")?.jsonObject?.get("error_code")?.jsonPrimitive?.content
+                // The monthly spend cap lifts at the start of next month, so waiting a few seconds does not help.
+                if (response.code == 429 && code != SPEND_CAP && retries < 3) {
+                    (response.header("retry-after")?.toLongOrNull() ?: 2L).coerceIn(1L, 20L) * 1000
+                } else {
+                    throw TranslationException(
+                        when {
+                            response.code == 401 -> WRONG_API_KEY_MESSAGE
+                            code == SPEND_CAP -> "이번 달 API 사용 한도에 도달했습니다."
+                            response.code == 429 -> "요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요."
+                            else -> error?.get("message")?.jsonPrimitive?.content ?: "번역 요청이 실패했습니다 (${response.code})."
+                        },
+                    )
+                }
             }
-            return replyText(text)
+            retries++
+            pause(waitMs)
         }
     }
 }
+
+private const val SPEND_CAP = "enforced_spend_limit_reached"
 
 /** The text blocks of an API response; a thinking block the model puts before them is left out. */
 fun replyText(body: String): String {
