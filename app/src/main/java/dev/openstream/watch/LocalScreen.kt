@@ -22,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,6 +115,9 @@ fun LocalScreen(
     PlayerHousekeeping(player, title, active, leaveMode, keys, onPlaying) {}
 
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val landscapeNow by rememberUpdatedState(landscape)
+    val screenHold = rememberScreenHold()
+    BackHandler(active && screenHold.hold == Hold.LANDSCAPE) { screenHold.hold = Hold.PORTRAIT }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = {
@@ -132,10 +137,7 @@ fun LocalScreen(
                         )
                         setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.25f)
                     }
-                    setFullscreenButtonClickListener { full ->
-                        (it as? Activity)?.requestedOrientation =
-                            if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }
+                    setFullscreenButtonClickListener { full -> pressedHold(full, landscapeNow)?.let { hold -> screenHold.hold = hold } }
                 }
             },
             update = {

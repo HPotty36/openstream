@@ -482,8 +482,12 @@ fun WatchScreen(
     var fullscreenChosen by remember { mutableStateOf(false) }
     val fullscreen = if (layout.tablet) fullscreenChosen else landscape
     val tabletNow by rememberUpdatedState(layout.tablet)
+    val fullscreenNow by rememberUpdatedState(fullscreen)
+    // On a phone the button turns the screen and holds it there until the phone itself is turned that way.
+    val screenHold = rememberScreenHold()
     HideSystemBars(fullscreen && active && !pip)
     BackHandler(active && layout.tablet && fullscreenChosen) { fullscreenChosen = false }
+    BackHandler(active && !layout.tablet && screenHold.hold == Hold.LANDSCAPE) { screenHold.hold = Hold.PORTRAIT }
 
     val leaveMode by settings.leaveMode.collectAsState()
     PlayerHousekeeping(player, (playback?.item ?: current).title, active, leaveMode, keys, onPlaying) {
@@ -502,8 +506,7 @@ fun WatchScreen(
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> controlsShown = visibility == View.VISIBLE })
                         setFullscreenButtonClickListener { full ->
                             if (tabletNow) fullscreenChosen = full
-                            else (it as? Activity)?.requestedOrientation =
-                                if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            else pressedHold(full, fullscreenNow)?.let { hold -> screenHold.hold = hold }
                         }
                         // Chapter starts are marked on the time bar as small white notches.
                         findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
