@@ -29,7 +29,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -207,11 +221,11 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(Tab.FEED) }
     val search = remember { SearchState(app.platforms, scope) }
-    // Screens opened on top of the tabs. Each stays alive under the next one, so going back
-    // returns to the same list at the same place.
-    val stack = remember { mutableStateListOf<Screen>() }
-    BackHandler(stack.isNotEmpty()) { stack.removeAt(stack.lastIndex) }
-    androidx.compose.runtime.LaunchedEffect(opened) { for (file in opened) stack.add(Screen.Local(file)) }
+    // Screens opened on top of the tabs, and the video being watched, which shrinks to a bar instead of closing.
+    val nav = remember { Navigation<Screen> { it is Screen.Watch } }
+    val stack = nav.stack
+    BackHandler(nav.canGoBack) { nav.back() }
+    androidx.compose.runtime.LaunchedEffect(opened) { for (file in opened) nav.open(Screen.Local(file)) }
 
     // Subtitles: one way in from the library and from the player.
     val jobs by app.subtitleJobs.jobs.collectAsState()
@@ -243,7 +257,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
         if (uri != null) {
             // Kept, so the video can still be read when the queue gets to its subtitles.
             runCatching { subtitlesContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            stack.add(Screen.Local(savedFileOf(subtitlesContext, uri)))
+            nav.open(Screen.Local(savedFileOf(subtitlesContext, uri)))
         }
     }
     var savingFor by remember { mutableStateOf<dev.openstream.subtitles.SubtitleJob?>(null) }
@@ -255,12 +269,25 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
             Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
         }
     }
-    SideEffect { app.watching = stack.lastOrNull().let { it is Screen.Watch || it is Screen.Local } }
+    val video = nav.video as Screen.Watch?
+    // A saved file plays over everything, and the video waits under it.
+    val fileOnTop = stack.lastOrNull() is Screen.Local && !nav.expanded
+    // The shortcut keys go to the player on screen; the bar leaves them to a search field.
+    SideEffect { app.watching = (video != null && nav.expanded) || fileOnTop }
     val pip by app.inPip.collectAsState()
     val leaveMode by app.settings.leaveMode.collectAsState()
     // Leaving the search field focused under a video would send the shortcut keys into it.
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    androidx.compose.runtime.LaunchedEffect(stack.size) { if (stack.isNotEmpty()) focus.clearFocus(force = true) }
+    androidx.compose.runtime.LaunchedEffect(stack.size, nav.expanded) { if (stack.isNotEmpty() || nav.expanded) focus.clearFocus(force = true) }
+    // The shrunk video sits in the bar's place: above the tabs, or at the bottom of a screen opened over them.
+    val bar = video != null && !nav.expanded && !pip && !fileOnTop
+    var barBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    val barSlot: @Composable () -> Unit = {
+        androidx.compose.foundation.layout.Spacer(
+            Modifier.fillMaxWidth().height(MINI_PLAYER_HEIGHT)
+                .onGloballyPositioned { barBounds = it.boundsInRoot() },
+        )
+    }
 
     // A link in a description, a comment or a channel's about: videos and channels of the three platforms
     // open here; a channel is looked up first so its page has a name. Anything else goes to the browser.
@@ -273,7 +300,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     var openingChannel by remember { mutableStateOf(false) }
     val openLink: (String) -> Unit = { url ->
         when (val target = dev.openstream.watch.linkTarget(url)) {
-            is dev.openstream.watch.LinkTarget.Video -> stack.add(Screen.Watch(target.toItem(), target.startMs))
+            is dev.openstream.watch.LinkTarget.Video -> nav.open(Screen.Watch(target.toItem(), target.startMs))
             is dev.openstream.watch.LinkTarget.Channel -> if (!openingChannel) {
                 openingChannel = true
                 scope.launch {
@@ -284,7 +311,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                     }
                     try {
                         val channel = runCatching { app.platform(target.platform)?.channel(target.channelId) }.getOrNull()
-                        if (channel != null) stack.add(Screen.OfChannel(channel)) else openInBrowser(url)
+                        if (channel != null) nav.open(Screen.OfChannel(channel)) else openInBrowser(url)
                     } finally {
                         notice.cancel()
                         openingChannel = false
@@ -299,29 +326,29 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
         when (tab) {
             Tab.FEED -> FeedScreen(
                 app.library, app.feed,
-                onItem = { stack.add(Screen.Watch(it)) },
-                onChannel = { stack.add(Screen.OfChannel(it)) },
-                onAllChannels = { stack.add(Screen.Subscriptions) },
-                onFailures = { stack.add(Screen.RefreshFailures) },
+                onItem = { nav.open(Screen.Watch(it)) },
+                onChannel = { nav.open(Screen.OfChannel(it)) },
+                onAllChannels = { nav.open(Screen.Subscriptions) },
+                onFailures = { nav.open(Screen.RefreshFailures) },
                 onSearch = { tab = Tab.SEARCH },
                 modifier = modifier,
             )
             Tab.SEARCH -> SearchScreen(
                 search,
-                onChannel = { stack.add(Screen.OfChannel(it)) },
-                onItem = { stack.add(Screen.Watch(it)) },
+                onChannel = { nav.open(Screen.OfChannel(it)) },
+                onItem = { nav.open(Screen.Watch(it)) },
                 modifier = modifier,
             )
             Tab.LIBRARY -> LibraryScreen(
                 app.library, app.downloads,
-                onChannel = { stack.add(Screen.OfChannel(it)) },
-                onItem = { stack.add(Screen.Watch(it)) },
-                onLocal = { stack.add(Screen.Local(it)) },
-                onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
+                onChannel = { nav.open(Screen.OfChannel(it)) },
+                onItem = { nav.open(Screen.Watch(it)) },
+                onLocal = { nav.open(Screen.Local(it)) },
+                onPlaylist = { nav.open(Screen.OfPlaylist(it)) },
                 jobs = jobs,
                 // Finished subtitles are in the video, so the button opens it.
                 onSubtitles = { file ->
-                    if (jobs[file.uri.toString()]?.stage == Stage.DONE) stack.add(Screen.Local(file)) else onMakeSubtitles(file)
+                    if (jobs[file.uri.toString()]?.stage == Stage.DONE) nav.open(Screen.Local(file)) else onMakeSubtitles(file)
                 },
                 onOpenOther = { openOther.launch(arrayOf("video/*", "audio/*")) },
                 modifier = modifier,
@@ -330,70 +357,144 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                 app.settings, app.library, app.updater, app.scope,
                 onImported = app.feed::refresh,
                 models = app.models,
-                onGlossary = { stack.add(Screen.Glossary) },
+                onGlossary = { nav.open(Screen.Glossary) },
                 modifier = modifier,
             )
         }
     }
 
     Surface(Modifier.fillMaxSize()) {
-        if (windowLayout().tablet) {
-            // Tablet, desktop window or external monitor: the tabs go to the side.
-            Row(Modifier.fillMaxSize()) {
-                NavigationRail {
-                    Tab.entries.forEach {
-                        NavigationRailItem(
-                            selected = tab == it,
-                            onClick = { tab = it },
-                            icon = { Icon(it.icon, contentDescription = null) },
-                            label = { Text(it.label) },
-                        )
+        val tablet = windowLayout().tablet
+        // Over a screen, or beside the side tabs, the bar has the bottom to itself; above the bottom tabs it sits in them.
+        val barBelow = bar && (stack.isNotEmpty() || tablet)
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .then(if (barBelow) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier),
+            ) {
+                if (tablet) {
+                    // Tablet, desktop window or external monitor: the tabs go to the side.
+                    Row(Modifier.fillMaxSize()) {
+                        NavigationRail {
+                            Tab.entries.forEach {
+                                NavigationRailItem(
+                                    selected = tab == it,
+                                    onClick = { tab = it },
+                                    icon = { Icon(it.icon, contentDescription = null) },
+                                    label = { Text(it.label) },
+                                )
+                            }
+                        }
+                        tabContent(Modifier.weight(1f).fillMaxHeight().statusBarsPadding())
                     }
+                } else {
+                    Scaffold(
+                        bottomBar = {
+                            Column {
+                                if (bar && !barBelow) barSlot()
+                                NavigationBar {
+                                    Tab.entries.forEach {
+                                        NavigationBarItem(
+                                            selected = tab == it,
+                                            onClick = { tab = it },
+                                            icon = { Icon(it.icon, contentDescription = null) },
+                                            label = { Text(it.label) },
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) { padding -> tabContent(Modifier.padding(padding).fillMaxSize()) }
                 }
-                tabContent(Modifier.weight(1f).fillMaxHeight().statusBarsPadding())
-            }
-        } else {
-            Scaffold(
-                bottomBar = {
-                    NavigationBar {
-                        Tab.entries.forEach {
-                            NavigationBarItem(
-                                selected = tab == it,
-                                onClick = { tab = it },
-                                icon = { Icon(it.icon, contentDescription = null) },
-                                label = { Text(it.label) },
-                            )
+                stack.forEachIndexed { index, screen ->
+                    key(index, screen) {
+                        Surface(Modifier.fillMaxSize()) {
+                            when (screen) {
+                                is Screen.OfChannel -> ChannelScreen(
+                                    app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library,
+                                    onSubscribed = app.feed::add,
+                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onItem = { nav.open(Screen.Watch(it)) },
+                                    onLink = openLink,
+                                    onPlaylist = { nav.open(Screen.OfPlaylist(it)) },
+                                )
+                                is Screen.OfPlaylist -> dev.openstream.playlist.PlaylistScreen(
+                                    app.platform(screen.playlist.platform) ?: app.youtube, screen.playlist, app.library,
+                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onChannel = { nav.open(Screen.OfChannel(it)) },
+                                    onPlay = { queue -> nav.open(Screen.Watch(queue.current, queue = queue)) },
+                                )
+                                // The video is kept apart from the stack, below.
+                                is Screen.Watch -> {}
+                                Screen.Subscriptions -> dev.openstream.library.SubscriptionsScreen(
+                                    app.library,
+                                    onChannel = { nav.open(Screen.OfChannel(it)) },
+                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                )
+                                Screen.RefreshFailures -> dev.openstream.feed.RefreshFailuresScreen(
+                                    app.feed,
+                                    onChannel = { nav.open(Screen.OfChannel(it)) },
+                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                )
+                                Screen.Glossary -> dev.openstream.captions.GlossaryScreen(
+                                    app.library,
+                                    doneCount = { app.subtitleJobs.jobs.value.values.count { it.stage == dev.openstream.subtitles.Stage.DONE } },
+                                    onRetranslate = app::retranslateSubtitles,
+                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                )
+                                is Screen.Local -> LocalScreen(
+                                    screen.file.uri, screen.file.title,
+                                    job = jobs[screen.file.uri.toString()],
+                                    subtitle = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE }
+                                        ?.let { File(app.subtitleJobs.dir(it.uri), "ko.srt") },
+                                    onMakeSubtitles = { onMakeSubtitles(screen.file) },
+                                    // Subtitles of a video outside the app's folder are only in the app until saved beside it.
+                                    onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
+                                        ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
+                                    active = index == stack.lastIndex && !nav.expanded,
+                                    pip = pip,
+                                    leaveMode = leaveMode,
+                                    keys = app.playerKeys,
+                                    onPlaying = { app.playing.value = it },
+                                )
+                            }
                         }
                     }
-                },
-            ) { padding -> tabContent(Modifier.padding(padding).fillMaxSize()) }
+                }
+            }
+            if (barBelow) Box(Modifier.navigationBarsPadding()) { barSlot() }
         }
-        stack.forEachIndexed { index, screen ->
-            key(index, screen) {
-                Surface(Modifier.fillMaxSize()) {
-                    when (screen) {
-                        is Screen.OfChannel -> ChannelScreen(
-                            app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library,
-                            onSubscribed = app.feed::add,
-                            onBack = { stack.removeAt(stack.lastIndex) },
-                            onItem = { stack.add(Screen.Watch(it)) },
-                            onLink = openLink,
-                            onPlaylist = { stack.add(Screen.OfPlaylist(it)) },
-                        )
-                        is Screen.OfPlaylist -> dev.openstream.playlist.PlaylistScreen(
-                            app.platform(screen.playlist.platform) ?: app.youtube, screen.playlist, app.library,
-                            onBack = { stack.removeAt(stack.lastIndex) },
-                            onChannel = { stack.add(Screen.OfChannel(it)) },
-                            onPlay = { queue -> stack.add(Screen.Watch(queue.current, queue = queue)) },
-                        )
-                        is Screen.Watch -> WatchScreen(
-                            app.platform(screen.item.platform) ?: app.youtube, screen.item, app.settings, app.translator,
-                            startAt = screen.startMs,
-                            queue = screen.queue,
+
+        // The video stays in one place in the tree, so its player goes on while it moves between the whole
+        // screen and the bar; only its size and position change.
+        if (video != null) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val bounds = barBounds
+            val full = (nav.expanded || pip) && !fileOnTop
+            val placement = when {
+                full -> Modifier.fillMaxSize()
+                bar && bounds != null -> with(density) {
+                    Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+                        .size(bounds.width.toDp(), bounds.height.toDp())
+                }
+                // Under a saved file playing: kept, paused, out of sight.
+                else -> Modifier.size(0.dp)
+            }
+            // A plain box: the Surface around everything would stretch the bar to the whole screen.
+            Box(Modifier.fillMaxSize()) {
+                key(video) {
+                    Surface(placement, color = if (full) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer) {
+                        WatchScreen(
+                            app.platform(video.item.platform) ?: app.youtube, video.item, app.settings, app.translator,
+                            startAt = video.startMs,
+                            queue = video.queue,
                             onPlaylistProgress = { playlist, progress ->
                                 app.scope.launch { app.library.setPlaylistProgress(playlist, progress) }
                             },
-                            active = index == stack.lastIndex,
+                            active = !fileOnTop,
+                            mini = !full,
+                            onExpand = nav::expand,
+                            onClose = nav::close,
                             pip = pip,
                             keys = app.playerKeys,
                             onPlaying = { app.playing.value = it },
@@ -410,40 +511,9 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                     ?.takeIf { item.platform == dev.openstream.platform.PlatformId.YOUTUBE && app.settings.sponsorBlock.value }
                                 if (videoId == null) emptyList() else app.sponsorBlock.segments(videoId)
                             },
-                            onChannel = { stack.add(Screen.OfChannel(it)) },
+                            onChannel = { nav.open(Screen.OfChannel(it)) },
                             onSubscribed = app.feed::add,
                             onLink = openLink,
-                        )
-                        Screen.Subscriptions -> dev.openstream.library.SubscriptionsScreen(
-                            app.library,
-                            onChannel = { stack.add(Screen.OfChannel(it)) },
-                            onBack = { stack.removeAt(stack.lastIndex) },
-                        )
-                        Screen.RefreshFailures -> dev.openstream.feed.RefreshFailuresScreen(
-                            app.feed,
-                            onChannel = { stack.add(Screen.OfChannel(it)) },
-                            onBack = { stack.removeAt(stack.lastIndex) },
-                        )
-                        Screen.Glossary -> dev.openstream.captions.GlossaryScreen(
-                            app.library,
-                            doneCount = { app.subtitleJobs.jobs.value.values.count { it.stage == dev.openstream.subtitles.Stage.DONE } },
-                            onRetranslate = app::retranslateSubtitles,
-                            onBack = { stack.removeAt(stack.lastIndex) },
-                        )
-                        is Screen.Local -> LocalScreen(
-                            screen.file.uri, screen.file.title,
-                            job = jobs[screen.file.uri.toString()],
-                            subtitle = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE }
-                                ?.let { File(app.subtitleJobs.dir(it.uri), "ko.srt") },
-                            onMakeSubtitles = { onMakeSubtitles(screen.file) },
-                            // Subtitles of a video outside the app's folder are only in the app until saved beside it.
-                            onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
-                                ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
-                            active = index == stack.lastIndex,
-                            pip = pip,
-                            leaveMode = leaveMode,
-                            keys = app.playerKeys,
-                            onPlaying = { app.playing.value = it },
                         )
                     }
                 }
@@ -452,3 +522,5 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     }
 }
 
+/** The height of the bar a video shrinks to. */
+private val MINI_PLAYER_HEIGHT = 64.dp

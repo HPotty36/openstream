@@ -34,6 +34,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Check
@@ -213,7 +216,10 @@ private fun Source.label(): String = when {
     else -> "${height}p"
 }
 
-/** [active] is false while another screen covers this one; the video pauses then. */
+/**
+ * [active] is false while another screen covers this one; the video pauses then.
+ * [mini]: shrunk to a bar under the rest of the app, where it plays on; [onExpand] opens it again, [onClose] ends it.
+ */
 @Composable
 fun WatchScreen(
     platform: StreamingPlatform,
@@ -223,6 +229,9 @@ fun WatchScreen(
     /** Where to start, from a link's time; null starts where the video was left. */
     startAt: Long? = null,
     active: Boolean,
+    mini: Boolean = false,
+    onExpand: () -> Unit = {},
+    onClose: () -> Unit = {},
     pip: Boolean,
     keys: Flow<Int>,
     onPlaying: (Boolean) -> Unit,
@@ -270,6 +279,9 @@ fun WatchScreen(
     var quality by remember { mutableStateOf<QualityChoice>(QualityChoice.Best) }
     var variants by remember { mutableStateOf(emptyList<Variant>()) }
     var playingHeight by remember { mutableIntStateOf(0) }
+    // Playing or paused as the viewer left it, also while it waits for data: what the bar's button shows.
+    var wantsToPlay by remember { mutableStateOf(true) }
+    var ended by remember { mutableStateOf(false) }
     val latestQuality by rememberUpdatedState(quality)
     LaunchedEffect(quality) { player.applyQuality(quality) }
     DisposableEffect(Unit) {
@@ -286,6 +298,7 @@ fun WatchScreen(
                     now.failures = 0
                 }
                 if (state == Player.STATE_ENDED) ends.trySend(false)
+                ended = state == Player.STATE_ENDED
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -297,6 +310,8 @@ fun WatchScreen(
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.height > 0) playingHeight = videoSize.height
             }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { wantsToPlay = playWhenReady }
         }
         player.addListener(listener)
         onDispose {
@@ -480,14 +495,15 @@ fun WatchScreen(
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // A phone goes full screen by being turned; a tablet or a monitor is always wide, so there it is a choice.
     var fullscreenChosen by remember { mutableStateOf(false) }
-    val fullscreen = if (layout.tablet) fullscreenChosen else landscape
+    val fullscreen = !mini && if (layout.tablet) fullscreenChosen else landscape
     val tabletNow by rememberUpdatedState(layout.tablet)
     val fullscreenNow by rememberUpdatedState(fullscreen)
     // On a phone the button turns the screen and holds it there until the phone itself is turned that way.
     val screenHold = rememberScreenHold()
     HideSystemBars(fullscreen && active && !pip)
-    BackHandler(active && layout.tablet && fullscreenChosen) { fullscreenChosen = false }
-    BackHandler(active && !layout.tablet && screenHold.hold == Hold.LANDSCAPE) { screenHold.hold = Hold.PORTRAIT }
+    // Back leaves full screen first; after that it shrinks the video to the bar.
+    BackHandler(active && !mini && layout.tablet && fullscreenChosen) { fullscreenChosen = false }
+    BackHandler(active && !mini && !layout.tablet && screenHold.hold == Hold.LANDSCAPE) { screenHold.hold = Hold.PORTRAIT }
 
     val leaveMode by settings.leaveMode.collectAsState()
     PlayerHousekeeping(player, (playback?.item ?: current).title, active, leaveMode, keys, onPlaying) {
@@ -519,14 +535,18 @@ fun WatchScreen(
                     it.setFullscreenButtonState(fullscreen)
                     val marks = chapters.drop(1).map { chapter -> chapter.startMs }
                     it.setExtraAdGroupMarkers(marks.toLongArray(), BooleanArray(marks.size))
-                    // The small window has its own buttons; the player's would only cover the picture.
-                    it.useController = !pip
+                    // The small window and the bar have their own buttons; the player's would only cover the picture.
+                    it.useController = !pip && !mini
                 },
                 modifier = Modifier.fillMaxSize(),
             )
             val message = error
             val coming = upNext
             when {
+                // The bar shows what went wrong beside the picture.
+                mini -> if (playback == null && message == null) {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), color = Color.White, strokeWidth = 2.dp)
+                }
                 // The small window has room for the picture only; the playlist moves on there all the same.
                 coming != null && !pip -> UpNextCard(
                     coming, message,
@@ -585,6 +605,40 @@ fun WatchScreen(
     var chatBeside by rememberSaveable { mutableStateOf(true) }
     when {
         pip -> playerBox(Modifier.fillMaxSize())
+        mini -> Row(Modifier.fillMaxSize().clickable(onClick = onExpand), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxHeight().aspectRatio(16f / 9f)) {
+                playerBox(Modifier.fillMaxSize())
+                // A tap on the picture opens the video too; the player itself would keep it.
+                Box(Modifier.matchParentSize().clickable(onClick = onExpand))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    autoTranslated(shown.title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    error ?: autoTranslated(shown.channel.name, TextKind.NAME),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // At its end a video plays again from the start.
+            val pauses = wantsToPlay && !ended
+            IconButton(onClick = {
+                when {
+                    pauses -> player.pause()
+                    ended -> { player.seekTo(0); player.play() }
+                    else -> player.play()
+                }
+            }) {
+                Icon(if (pauses) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (pauses) "일시정지" else "재생")
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "닫기") }
+        }
         // Full screen keeps a broadcast's chat beside the picture, unless it was put away.
         fullscreen -> Row(Modifier.fillMaxSize().background(Color.Black)) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
