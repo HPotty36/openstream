@@ -86,4 +86,16 @@ class TranslatorTest {
     @Test fun rejectsAReplyWithoutAnArray() {
         assertThrows(TranslationException::class.java) { parseArray("sorry, no") }
     }
+
+    // Seen on the phone: for a long Japanese title the model sent it back as it was, said so, then sent the Korean
+    // in a second array; reading from the first [ to the last ] failed, so the title was never translated.
+    @Test fun readsTheLastArrayWhenTheModelCorrectsItself() {
+        val reply = "[\"大津亮介の神フィールディングに絶賛の嵐！\"]\n\nWait, that repeats the input unchanged, which is wrong. " +
+            "The required output is a Korean translation. Let me correct that.\n\n[\"오쓰 료스케의 신 수비에 극찬의 폭풍!\"]"
+        assertEquals(listOf("오쓰 료스케의 신 수비에 극찬의 폭풍!"), parseArray(reply))
+    }
+
+    @Test fun aBracketedNumberInsideAStringIsNotTakenForTheArray() {
+        assertEquals(listOf("에피소드 [2]", "끝"), parseArray("[\"에피소드 [2]\", \"끝\"]"))
+    }
 }

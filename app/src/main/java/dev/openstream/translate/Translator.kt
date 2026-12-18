@@ -94,16 +94,25 @@ private const val SYSTEM_NAMES = """You turn names of video channels and streame
 $ARRAY_RULES
 Use the Korean name Korean viewers already know when there is one. Otherwise write the name in Hangul as it is read, and translate only the parts that are ordinary words. Keep emoji and symbols. A name that is already Korean stays as it is."""
 
-/** The JSON array of strings in the model's reply, however long it is. */
+/**
+ * The JSON array of strings in the model's reply, however long it is. When there are several, the last one wins:
+ * the model now and then sends a wrong array, says so, and sends the right one after it.
+ */
 fun parseArray(reply: String): List<String> {
-    val start = reply.indexOf('[')
-    val end = reply.lastIndexOf(']')
-    if (start < 0 || end <= start) throw TranslationException("번역 결과를 읽을 수 없습니다.")
-    return try {
-        Json.parseToJsonElement(reply.substring(start, end + 1)).jsonArray.map { it.jsonPrimitive.content }
-    } catch (e: IllegalArgumentException) {
-        throw TranslationException("번역 결과를 읽을 수 없습니다.")
+    val starts = reply.indices.filter { reply[it] == '[' }
+    val ends = reply.indices.filter { reply[it] == ']' }
+    for (start in starts.asReversed()) {
+        for (end in ends.asReversed()) {
+            if (end <= start) break
+            strings(reply.substring(start, end + 1))?.let { return it }
+        }
     }
+    throw TranslationException("번역 결과를 읽을 수 없습니다.")
+}
+
+private fun strings(json: String): List<String>? {
+    val array = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return null
+    return array.map { element -> (element as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
 }
 
 /** Translates short texts into Korean with the Anthropic API, using the key the user saved. */
