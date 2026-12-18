@@ -154,18 +154,18 @@ import kotlinx.coroutines.channels.Channel as Mailbox
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import dev.openstream.library.PlaylistProgress
 import dev.openstream.platform.Playlist
 
-private val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true)
 // Whole files are read piece by piece, which YouTube sends at full speed (see YouTubePieces).
-private val pieced = androidx.media3.datasource.DataSource.Factory { PiecedDataSource(http.createDataSource()) }
+private val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true)
 
-private fun mediaSource(source: Source): MediaSource {
+private fun mediaSource(source: Source, renewal: StreamRenewal?): MediaSource {
     val item = MediaItem.fromUri(source.url)
     // A server that turns our usual User-Agent away gets the one its source names, on every request.
     val web = source.userAgent?.let { DefaultHttpDataSource.Factory().setUserAgent(it).setAllowCrossProtocolRedirects(true) } ?: http
-    val pieces = if (web === http) pieced else androidx.media3.datasource.DataSource.Factory { PiecedDataSource(web.createDataSource()) }
+    val pieces = androidx.media3.datasource.DataSource.Factory { PiecedDataSource(web.createDataSource(), renewal) }
     return when (source.type) {
         SourceType.HLS -> {
             // Every request under a signed master carries its signature (see carrySignature).
@@ -330,7 +330,11 @@ fun WatchScreen(
     fun play(chosen: Source, position: Long) {
         now.source = chosen
         error = null
-        player.setMediaSource(mediaSource(chosen))
+        // An address YouTube cuts off after the first minute is swapped for one from a new look at the video.
+        val renewal = now.playback?.item?.id?.let { id ->
+            StreamRenewal(fetch = { runBlocking { platform.playback(id).sources.flatMap { listOfNotNull(it.url, it.audioUrl) } } })
+        }
+        player.setMediaSource(mediaSource(chosen, renewal))
         player.prepare()
         if (position > 0) player.seekTo(position)
         if (between.isHeld) between.release()

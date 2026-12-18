@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.EOFException
 import java.net.URI
@@ -35,8 +36,11 @@ object YouTubePieces {
     fun until(from: Long, end: Long, size: Long = SIZE): Long = minOf(from + size, end)
 }
 
-/** Reads YouTube streams through [upstream] one piece at a time; anything else passes straight through. */
-class PiecedDataSource(private val upstream: DataSource) : DataSource {
+/**
+ * Reads YouTube streams through [upstream] one piece at a time; anything else passes straight through.
+ * A stream YouTube turns away partway gets a fresh address from [renewal] and goes on from the same byte.
+ */
+class PiecedDataSource(private val upstream: DataSource, private val renewal: StreamRenewal? = null) : DataSource {
     private var spec: DataSpec? = null
     private var url = ""
     private var position = 0L
@@ -52,7 +56,7 @@ class PiecedDataSource(private val upstream: DataSource) : DataSource {
         }
         if (dataSpec.position > total) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         spec = dataSpec
-        url = dataSpec.uri.toString()
+        url = dataSpec.uri.toString().let { renewal?.current(it) ?: it }
         position = dataSpec.position
         end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) total else minOf(total, dataSpec.position + dataSpec.length)
         if (position < end) openPiece()
@@ -67,12 +71,25 @@ class PiecedDataSource(private val upstream: DataSource) : DataSource {
             pieceStart = System.nanoTime()
             pieceFrom = position
         }
-        val piece = spec!!.buildUpon()
-            .setUri(YouTubePieces.address(url, position, YouTubePieces.until(position, end)))
+        fun piece(address: String) = spec!!.buildUpon()
+            .setUri(YouTubePieces.address(address, position, YouTubePieces.until(position, end)))
             .setPosition(0)
             .setLength(C.LENGTH_UNSET.toLong())
             .build()
-        upstream.open(piece)
+        val renewal = renewal
+        if (renewal == null) {
+            upstream.open(piece(url))
+        } else {
+            url = renewal.open(url, refused = ::turnedAway) { address -> upstream.open(piece(address)) }.first
+        }
+    }
+
+    private fun turnedAway(e: Exception): Boolean {
+        val refused = e is HttpDataSource.InvalidResponseCodeException && e.responseCode == 403
+        if (refused && dev.openstream.BuildConfig.DEBUG) {
+            android.util.Log.w("Pieces", "403 at $position of $end itag=${Uri.parse(url).getQueryParameter("itag")}, asking for a fresh address")
+        }
+        return refused
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

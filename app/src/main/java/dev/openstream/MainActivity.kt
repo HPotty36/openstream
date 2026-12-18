@@ -502,7 +502,13 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                 app.scope.launch { app.library.put(ItemList.HISTORY, listOf(item), position) }
                             },
                             onDownload = { item, option ->
-                                app.downloads.start(item, option)
+                                val platform = app.platform(item.platform) ?: app.youtube
+                                val renewal = dev.openstream.watch.StreamRenewal(fetch = {
+                                    kotlinx.coroutines.runBlocking {
+                                        platform.downloads(item.id).flatMap { listOfNotNull(it.videoUrl, it.audioUrl, it.fileUrl) }
+                                    }
+                                })
+                                app.downloads.start(item, option, renewal)
                                 android.widget.Toast.makeText(app, "다운로드를 시작했습니다.", android.widget.Toast.LENGTH_SHORT).show()
                             },
                             skipSegments = { item ->

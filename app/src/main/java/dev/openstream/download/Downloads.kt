@@ -28,8 +28,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import dev.openstream.watch.StreamRenewal
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /** One download, as the list shows it. */
 class DownloadTask(val title: String, val label: String) {
@@ -44,6 +46,8 @@ data class SavedFile(val uri: Uri, val title: String, val bytes: Long, val durat
 // The servers slow a connection down when it asks for a whole file at once, so it is fetched in pieces.
 private const val PIECE = 8L shl 20
 
+private class TurnedAway : IOException("HTTP 403")
+
 /**
  * Saves videos to the phone's Download/OpenStream folder. Runs while the app is alive;
  * a download in progress is lost when the system closes the app.
@@ -56,7 +60,8 @@ class Downloads(
 ) {
     val tasks = mutableStateListOf<DownloadTask>()
 
-    fun start(item: StreamItem, option: DownloadOption) {
+    /** [renewal] gives fresh addresses for streams the server turns away partway; null where there are none. */
+    fun start(item: StreamItem, option: DownloadOption, renewal: StreamRenewal? = null) {
         val task = DownloadTask(item.title, option.label)
         tasks.add(0, task)
         scope.launch(Dispatchers.IO) {
@@ -70,16 +75,16 @@ class Downloads(
                 val sound = option.audioUrl
                 val agent = option.userAgent ?: USER_AGENT
                 if (option.fileUrl != null) {
-                    fetch(option.fileUrl, joined, agent) { task.progress = it }
+                    fetch(option.fileUrl, joined, agent, renewal) { task.progress = it }
                     publish(joined, "$name.mp4", "video/mp4")
                 } else if (sound == null) {
                     throw IllegalStateException("nothing to fetch")
                 } else if (option.videoUrl == null) {
-                    fetch(sound, audio, agent) { task.progress = it }
+                    fetch(sound, audio, agent, renewal) { task.progress = it }
                     publish(audio, "$name.m4a", "audio/mp4")
                 } else {
-                    fetch(sound, audio, agent) { task.progress = it * 0.1f }
-                    fetch(option.videoUrl, video, agent) { task.progress = 0.1f + it * 0.85f }
+                    fetch(sound, audio, agent, renewal) { task.progress = it * 0.1f }
+                    fetch(option.videoUrl, video, agent, renewal) { task.progress = 0.1f + it * 0.85f }
                     join(video, audio, joined)
                     publish(joined, "$name.mp4", "video/mp4")
                 }
@@ -95,16 +100,28 @@ class Downloads(
         }
     }
 
-    private fun fetch(url: String, target: File, agent: String, onProgress: (Float) -> Unit) {
+    private fun fetch(url: String, target: File, agent: String, renewal: StreamRenewal?, onProgress: (Float) -> Unit) {
+        var address = url
         var offset = 0L
         var total = -1L
         val buffer = ByteArray(64 shl 10)
+        fun piece(at: String): Response {
+            val request = Request.Builder().url(at)
+                .header("Range", "bytes=$offset-${offset + PIECE - 1}")
+                .header("User-Agent", agent).build()
+            val response = client.newCall(request).execute()
+            if (response.code == 403) {
+                response.close()
+                throw TurnedAway()
+            }
+            return response
+        }
         target.outputStream().use { out ->
             while (total < 0 || offset < total) {
-                val request = Request.Builder().url(url)
-                    .header("Range", "bytes=$offset-${offset + PIECE - 1}")
-                    .header("User-Agent", agent).build()
-                client.newCall(request).execute().use { response ->
+                // YouTube now and then hands out an address that stops after the first minute; a fresh one goes on.
+                val (used, opened) = renewal?.open(address, refused = { it is TurnedAway }, open = ::piece) ?: (address to piece(address))
+                address = used
+                opened.use { response ->
                     if (response.code != 206 && response.code != 200) throw IOException("HTTP ${response.code}")
                     if (total < 0) {
                         total = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
