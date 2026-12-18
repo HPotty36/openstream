@@ -90,12 +90,14 @@ class AutoTranslate(context: Context, val translator: Translator, private val sc
     private suspend fun flush() {
         val batch = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
         batch.groupBy({ it.first }, { it.second }).forEach { (kind, texts) ->
-            val stored = withContext(Dispatchers.IO) { store.find(kind, texts) }
+            // One kept from before Chinese replies were turned away is asked for again and replaced.
+            val stored = withContext(Dispatchers.IO) { store.find(kind, texts) }.filter { (source, target) -> isKoreanReply(source, target, kind) }
             stored.forEach { (source, target) -> done[kind to source] = target }
             texts.filter { it !in stored }.chunked(BATCH).forEach { part ->
                 try {
                     val translated = translator.translate(part, kind)
-                    val pairs = part.zip(translated).filter { (from, to) -> to.isNotBlank() && to != from }.toMap()
+                    val pairs = part.zip(translated)
+                        .filter { (from, to) -> to.isNotBlank() && to != from && isKoreanReply(from, to, kind) }.toMap()
                     withContext(Dispatchers.IO) { store.save(kind, pairs) }
                     pairs.forEach { (source, target) -> done[kind to source] = target }
                 } catch (e: CancellationException) {

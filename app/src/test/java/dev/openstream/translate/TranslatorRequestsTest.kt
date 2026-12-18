@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Stands in for the Anthropic API: [answer] turns the strings of each request into a response. */
 private class FakeApi(val answer: (call: Int, texts: List<String>) -> FakeReply) {
     val calls = mutableListOf<List<String>>()
+    val systems = mutableListOf<String>()
     val inFlight = AtomicInteger()
     val mostInFlight = AtomicInteger()
 
@@ -32,10 +33,10 @@ private class FakeApi(val answer: (call: Int, texts: List<String>) -> FakeReply)
         mostInFlight.accumulateAndGet(now, ::maxOf)
         try {
             val buffer = Buffer().also { request.body!!.writeTo(it) }
-            val content = Json.parseToJsonElement(buffer.readUtf8()).jsonObject.getValue("messages").jsonArray[0]
-                .jsonObject.getValue("content").jsonPrimitive.content
+            val json = Json.parseToJsonElement(buffer.readUtf8()).jsonObject
+            val content = json.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
             val texts = Json.parseToJsonElement(content).jsonArray.map { it.jsonPrimitive.content }
-            val call = synchronized(calls) { calls.add(texts); calls.size }
+            val call = synchronized(calls) { calls.add(texts); systems.add(json.getValue("system").jsonPrimitive.content); calls.size }
             Thread.sleep(30)
             val reply = answer(call, texts)
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -119,6 +120,48 @@ class TranslatorRequestsTest {
     @Test fun aSingleTextAnsweredInPiecesIsJoined() = runBlocking {
         val api = FakeApi { _, _ -> translated(listOf("첫 줄", "둘째 줄")) }
         assertEquals(listOf("첫 줄\n둘째 줄"), translator(api).translate(listOf("first line\nsecond line")))
+    }
+
+    // Seen on the phone: a Japanese title from パ・リーグTV and a Spanish one from Real Madrid both showed in Chinese.
+    @Test fun aReplyInChineseIsAskedForAgainOnItsOwn() = runBlocking {
+        val title = "中田翔が参戦？山口航輝の大量ホームランの裏側"
+        val api = FakeApi { call, texts ->
+            if (call == 1) translated(listOf("안녕하세요", "中田翔参与？山口航辉大量全垒打背后的故事")) else translated(texts.map { "나카타 쇼 참전?" })
+        }
+        val out = translator(api).translate(listOf("hello there", title))
+        assertEquals(listOf("안녕하세요", "나카타 쇼 참전?"), out)
+        assertEquals(listOf(title), api.calls[1])
+    }
+
+    @Test fun aReplyThatStaysChineseIsNotKept() = runBlocking {
+        val title = "Sorteo de la Copa del Rey juvenil"
+        val api = FakeApi { _, _ -> translated(listOf("西班牙国王杯青少年组冠军赛抽签")) }
+        val translator = translator(api)
+        assertEquals(listOf(title), translator.translate(listOf(title)))
+        assertEquals(2, api.calls.size)
+        translator.translate(listOf(title))
+        assertEquals(4, api.calls.size)
+    }
+
+    @Test fun aChannelNameTurnedIntoChineseIsAskedForAgain() = runBlocking {
+        val api = FakeApi { call, _ -> translated(listOf(if (call == 1) "珀索尔太平洋联盟TV" else "퍼솔 퍼시픽리그TV")) }
+        assertEquals(listOf("퍼솔 퍼시픽리그TV"), translator(api).translate(listOf("パーソル パ・リーグTV"), TextKind.NAME))
+        assertEquals(2, api.calls.size)
+    }
+
+    @Test fun aChannelNameKeptInLatinLettersIsKept() = runBlocking {
+        val api = FakeApi { _, texts -> translated(texts) }
+        val translator = translator(api)
+        assertEquals(listOf("Fútbol Clásico"), translator.translate(listOf("Fútbol Clásico"), TextKind.NAME))
+        translator.translate(listOf("Fútbol Clásico"), TextKind.NAME)
+        assertEquals(1, api.calls.size)
+    }
+
+    @Test fun theInstructionsAskForKoreanInHangul() = runBlocking {
+        val api = FakeApi { _, texts -> translated(texts.map { "번역" }) }
+        translator(api).translate(listOf("hello there"))
+        translator(api).translate(listOf("パーソル"), TextKind.NAME)
+        api.systems.forEach { assertTrue(it, it.contains("never Chinese, Japanese")) }
     }
 
     @Test fun aStringThatStaysUntranslatedIsAskedForAgainNextTime() = runBlocking {
