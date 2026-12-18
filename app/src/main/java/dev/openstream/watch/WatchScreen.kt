@@ -72,6 +72,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -743,7 +744,15 @@ private fun Comments(
         }
     }
 
-    LazyColumn(modifier) {
+    val list = rememberLazyListState()
+    // Folded from inside a long thread, the list goes back to the comment the replies hang from.
+    fun fold(index: Int) {
+        replies.remove(index)
+        val row = rowOfComment(index, replies.mapValues { it.value.items.size })
+        if (list.firstVisibleItemIndex > row) scope.launch { list.scrollToItem(row) }
+    }
+
+    LazyColumn(modifier, state = list) {
         item { header() }
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -764,8 +773,11 @@ private fun Comments(
                     onHide = { translations.remove(comment.text) },
                     repliesOpen = replies[index] != null,
                     onReplies = {
-                        if (replies[index] != null) replies.remove(index)
-                        else comment.repliesPage?.let { first -> replies[index] = Paged(scope) { platform.replies(item.id, it ?: first) } }
+                        if (replies[index] != null) fold(index)
+                        // One page to start with; more only when asked, so a thread of hundreds can be scrolled past.
+                        else comment.repliesPage?.let { first ->
+                            replies[index] = Paged(scope) { platform.replies(item.id, it ?: first) }.also { it.loadMore() }
+                        }
                     },
                     durationMs = durationMs,
                     onSeek = onSeek,
@@ -774,6 +786,7 @@ private fun Comments(
             }
             val thread = replies[index]
             if (thread != null) {
+                stickyHeader(key = "thread $index") { ThreadBar(comment, onFold = { fold(index) }) }
                 items(thread.items) { reply ->
                     CommentRow(
                         reply, translations[reply.text], canTranslate,
@@ -785,7 +798,7 @@ private fun Comments(
                         onLink = onLink,
                     )
                 }
-                item { PagedFooter(thread, empty = "답글이 없습니다.", modifier = Modifier.padding(start = 44.dp)) }
+                item { ReplyFooter(thread, onFold = { fold(index) }) }
             }
         }
         item { PagedFooter(comments, empty = "댓글이 없습니다.") }
