@@ -29,6 +29,17 @@ private const val ROWS_BEFORE_COMMENTS = 2
 fun rowOfComment(index: Int, openReplies: Map<Int, Int>): Int =
     ROWS_BEFORE_COMMENTS + index + openReplies.filterKeys { it < index }.values.sumOf { it + 2 }
 
+/**
+ * The open thread whose bar is pinned at the top of the list, given the first row on screen and how far it has
+ * scrolled under the top edge: from when its own bar starts to scroll away until its footer is gone.
+ */
+fun pinnedThread(firstRow: Int, firstRowOffset: Int, openReplies: Map<Int, Int>): Int? =
+    openReplies.keys.firstOrNull { index ->
+        val bar = rowOfComment(index, openReplies) + 1
+        val footer = bar + openReplies.getValue(index) + 1
+        (firstRow == bar && firstRowOffset > 0) || firstRow in bar + 1..footer
+    }
+
 /** Stays at the top while its replies scroll by, so the thread can be folded from anywhere in it. */
 @Composable
 fun ThreadBar(parent: Comment, onFold: () -> Unit) {

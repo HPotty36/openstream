@@ -751,57 +751,66 @@ private fun Comments(
         val row = rowOfComment(index, replies.mapValues { it.value.items.size })
         if (list.firstVisibleItemIndex > row) scope.launch { list.scrollToItem(row) }
     }
+    // A copy of a thread's bar stays at the top while its replies scroll by, and goes once they are past.
+    val pinned by remember {
+        derivedStateOf {
+            pinnedThread(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, replies.mapValues { it.value.items.size })
+        }
+    }
 
-    LazyColumn(modifier, state = list) {
-        item { header() }
-        item {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("댓글", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
-                if (canTranslate) {
-                    TextButton(onClick = {
-                        val shown = comments.items + replies.values.flatMap { it.items }
-                        translate(shown.map { it.text }.filter(::needsTranslation))
-                    }) { Text("모두 번역") }
+    Box(modifier) {
+        LazyColumn(Modifier.fillMaxSize(), state = list) {
+            item { header() }
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("댓글", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
+                    if (canTranslate) {
+                        TextButton(onClick = {
+                            val shown = comments.items + replies.values.flatMap { it.items }
+                            translate(shown.map { it.text }.filter(::needsTranslation))
+                        }) { Text("모두 번역") }
+                    }
                 }
             }
-        }
-        comments.items.forEachIndexed { index, comment ->
-            item {
-                CommentRow(
-                    comment, translations[comment.text], canTranslate,
-                    onTranslate = { translate(listOf(comment.text)) },
-                    onHide = { translations.remove(comment.text) },
-                    repliesOpen = replies[index] != null,
-                    onReplies = {
-                        if (replies[index] != null) fold(index)
-                        // One page to start with; more only when asked, so a thread of hundreds can be scrolled past.
-                        else comment.repliesPage?.let { first ->
-                            replies[index] = Paged(scope) { platform.replies(item.id, it ?: first) }.also { it.loadMore() }
-                        }
-                    },
-                    durationMs = durationMs,
-                    onSeek = onSeek,
-                    onLink = onLink,
-                )
-            }
-            val thread = replies[index]
-            if (thread != null) {
-                stickyHeader(key = "thread $index") { ThreadBar(comment, onFold = { fold(index) }) }
-                items(thread.items) { reply ->
+            comments.items.forEachIndexed { index, comment ->
+                item {
                     CommentRow(
-                        reply, translations[reply.text], canTranslate,
-                        onTranslate = { translate(listOf(reply.text)) },
-                        onHide = { translations.remove(reply.text) },
-                        isReply = true,
+                        comment, translations[comment.text], canTranslate,
+                        onTranslate = { translate(listOf(comment.text)) },
+                        onHide = { translations.remove(comment.text) },
+                        repliesOpen = replies[index] != null,
+                        onReplies = {
+                            if (replies[index] != null) fold(index)
+                            // One page to start with; more only when asked, so a thread of hundreds can be scrolled past.
+                            else comment.repliesPage?.let { first ->
+                                replies[index] = Paged(scope) { platform.replies(item.id, it ?: first) }.also { it.loadMore() }
+                            }
+                        },
                         durationMs = durationMs,
                         onSeek = onSeek,
                         onLink = onLink,
                     )
                 }
-                item { ReplyFooter(thread, onFold = { fold(index) }) }
+                val thread = replies[index]
+                if (thread != null) {
+                    item { ThreadBar(comment, onFold = { fold(index) }) }
+                    items(thread.items) { reply ->
+                        CommentRow(
+                            reply, translations[reply.text], canTranslate,
+                            onTranslate = { translate(listOf(reply.text)) },
+                            onHide = { translations.remove(reply.text) },
+                            isReply = true,
+                            durationMs = durationMs,
+                            onSeek = onSeek,
+                            onLink = onLink,
+                        )
+                    }
+                    item { ReplyFooter(thread, onFold = { fold(index) }) }
+                }
             }
+            item { PagedFooter(comments, empty = "댓글이 없습니다.") }
         }
-        item { PagedFooter(comments, empty = "댓글이 없습니다.") }
+        pinned?.let { index -> comments.items.getOrNull(index)?.let { ThreadBar(it, onFold = { fold(index) }) } }
     }
 }
 
