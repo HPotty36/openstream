@@ -10,3 +10,4 @@ release.keystore
 keystore.properties
 *.apk
 subtitles/src/main/jniLibs/
+hs_err_pid*.log

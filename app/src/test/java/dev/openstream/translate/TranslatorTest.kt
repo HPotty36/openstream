@@ -83,6 +83,15 @@ class TranslatorTest {
         assertEquals("""{"before":["前"],"lines":["高橋","逆転"]}""", subtitleRequest(listOf("高橋", "逆転"), listOf("前")))
     }
 
+    // Seen on the phone: in a video named for マルティネス the recogniser wrote 松本剛 as 舛本剛 and the Korean kept it.
+    @Test fun subtitleRequestCarriesTheVideosTitle() {
+        assertEquals(
+            """{"title":"マルティネス好投集","before":[],"lines":["守護神"]}""",
+            subtitleRequest(listOf("守護神"), emptyList(), "マルティネス好投集"),
+        )
+        assertTrue(subtitlePrompt(emptyList()).contains("\"title\""))
+    }
+
     @Test fun rejectsAReplyWithoutAnArray() {
         assertThrows(TranslationException::class.java) { parseArray("sorry, no") }
     }

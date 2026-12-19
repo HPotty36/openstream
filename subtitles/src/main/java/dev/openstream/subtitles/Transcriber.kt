@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 private const val WINDOW = 512
+private const val MIN_UNHEARD_CHARS = 3
 
 /**
  * Transcribes a 16 kHz mono 16-bit PCM file from where [previous] stopped. After every stretch of speech the
@@ -49,9 +50,11 @@ suspend fun transcribe(
             }
         }
         val text = tokens.joinToString("") { it.text }
+        // Over noise with no speech in it the recogniser still gives a sound or two ("あ", "うん"): not words.
+        val scrap = !chunk.heard && text.count { !it.isWhitespace() } < MIN_UNHEARD_CHARS
         state = state.copy(
             doneSamples = end,
-            lines = state.lines + splitLines(tokens, endSec),
+            lines = if (scrap) state.lines else state.lines + splitLines(tokens, endSec),
             missed = if (chunk.heard && isMissed(endSec - startSec, text)) state.missed + MissedSpan(start * 1000 / SAMPLE_RATE, end * 1000 / SAMPLE_RATE) else state.missed,
         )
         checkpoint(state)

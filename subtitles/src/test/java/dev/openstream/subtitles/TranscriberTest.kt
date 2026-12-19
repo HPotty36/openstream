@@ -67,6 +67,20 @@ class TranscriberTest {
         assertTrue(t.missed.isEmpty())
     }
 
+    // Seen on the phone: over crowd noise with no speech in it the recogniser still gives "あ", "うん", "あれ", which
+    // came out as subtitles of their own ("아," "응,") or in front of the next line.
+    @Test fun aScrapHeardWhereNoSpeechWasDetectedIsLeftOut() = runBlocking {
+        val engine = FakeEngine(listOf(TimedToken("う", 0.0), TimedToken("ん", 1.9)))
+        val t = transcribe(pcm(6), Transcript(), engine, FakeSplitter(heard = false), {}, {})
+        assertTrue(t.lines.isEmpty())
+    }
+
+    @Test fun wordsHeardWhereNoSpeechWasDetectedAreKept() = runBlocking {
+        val engine = FakeEngine(listOf(TimedToken("打", 0.1), TimedToken("ち", 0.2), TimedToken("返", 0.3), TimedToken("し", 0.4), TimedToken("た", 0.5)))
+        val t = transcribe(pcm(2), Transcript(), engine, FakeSplitter(heard = false), {}, {})
+        assertEquals(listOf("打ち返した"), t.lines.map { it.text })
+    }
+
     // The recogniser fails on a few samples ("Invalid input shape"), and that failed the whole job.
     @Test fun soundTooShortToRecogniseGivesNoText() = runBlocking {
         val tiny = object : SpeechSplitter {

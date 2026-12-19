@@ -21,7 +21,7 @@ class SubtitlePipeline(
     private val engine: (hotwords: List<String>) -> SpeechEngine,
     private val splitter: () -> SpeechSplitter,
     private val glossary: suspend () -> List<GlossaryEntry>,
-    private val translate: (suspend (lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>) -> List<String>)?,
+    private val translate: (suspend (lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>, title: String) -> List<String>)?,
     private val publish: suspend (SubtitleJob, String) -> String?,
 ) {
     private fun work(uri: String) = File(cacheRoot, keyOf(uri))
@@ -57,11 +57,11 @@ class SubtitlePipeline(
                 }
                 report(job.uri, Stage.TRANSLATING)
                 val terms = glossary()
-                translateLines(transcript.lines, { lines, before -> ask(lines, before, terms) }) {
+                translateLines(transcript.lines, { lines, before -> ask(lines, before, terms, job.title) }) {
                     report(job.uri, Stage.TRANSLATING, it.toFloat() / transcript.lines.size)
                 }
             }
-            srt.writeAtomically(writeSrt(cues))
+            srt.writeAtomically(writeSrt(linger(cues)))
         }
         val published = publish(store.get(job.uri) ?: throw JobRemoved(), srt.readText())
         store.update(job.uri) {

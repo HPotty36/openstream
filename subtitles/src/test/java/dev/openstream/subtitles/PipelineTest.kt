@@ -16,7 +16,7 @@ class PipelineTest {
     private val cache = Files.createTempDirectory("cache").toFile()
     private val store = JobStore(root)
     private val twoSeconds: suspend (String, File, (Float) -> Unit) -> Unit = { _, out, _ -> out.writeBytes(ByteArray(64000)) }
-    private val toKorean: suspend (List<String>, List<String>, List<GlossaryEntry>) -> List<String> = { lines, _, _ -> lines.map { "ko" } }
+    private val toKorean: suspend (List<String>, List<String>, List<GlossaryEntry>, String) -> List<String> = { lines, _, _, _ -> lines.map { "ko" } }
 
     private fun job(uri: String) = SubtitleJob(uri, "경기", createdAt = 1)
     private fun pcmOf(uri: String) = File(cache, "${keyOf(uri)}/audio.pcm")
@@ -24,7 +24,7 @@ class PipelineTest {
     private fun pipeline(
         extract: suspend (String, File, (Float) -> Unit) -> Unit = twoSeconds,
         engine: () -> SpeechEngine = { FakeEngine() },
-        translate: (suspend (List<String>, List<String>, List<GlossaryEntry>) -> List<String>)? = toKorean,
+        translate: (suspend (List<String>, List<String>, List<GlossaryEntry>, String) -> List<String>)? = toKorean,
         published: MutableList<String> = mutableListOf(),
     ) = SubtitlePipeline(
         store, cache, ModelFiles(File(cache, "models"), emptyList()), extract, { engine() }, { FakeSplitter() },
@@ -39,6 +39,13 @@ class PipelineTest {
         assertNull(j.error)
         assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
         assertFalse(pcmOf("v").exists())
+    }
+
+    // The title says who the video is about, which the translator needs to read misheard names.
+    @Test fun theTranslatorIsGivenTheVideosTitle() = runBlocking {
+        val titles = mutableListOf<String>()
+        pipeline(translate = { lines, _, _, title -> titles += title; lines.map { "ko" } }).run(SubtitleJob("v", "マルティネス好投集", createdAt = 1))
+        assertEquals(listOf("マルティネス好投集"), titles)
     }
 
     @Test fun waitsForKeyAndKeepsTranscript() = runBlocking {
@@ -57,19 +64,19 @@ class PipelineTest {
     }
 
     @Test fun missingKeyAtTranslationWaitsForKey() = runBlocking {
-        pipeline(translate = { _, _, _ -> throw TranslationException(NO_API_KEY_MESSAGE) }).run(job("v"))
+        pipeline(translate = { _, _, _, _ -> throw TranslationException(NO_API_KEY_MESSAGE) }).run(job("v"))
         assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
         assertTrue(File(store.dir("v"), "transcript.json").exists())
     }
 
     @Test fun wrongKeyWaitsForKey() = runBlocking {
-        pipeline(translate = { _, _, _ -> throw TranslationException("API 키가 올바르지 않습니다.") }).run(job("v"))
+        pipeline(translate = { _, _, _, _ -> throw TranslationException("API 키가 올바르지 않습니다.") }).run(job("v"))
         assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
         assertEquals("API 키가 올바르지 않습니다.", store.get("v")!!.error)
     }
 
     @Test fun failedTranslationKeepsTranscript() = runBlocking {
-        pipeline(translate = { _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }).run(job("v"))
+        pipeline(translate = { _, _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }).run(job("v"))
         assertEquals(Stage.FAILED, store.get("v")!!.stage)
         assertEquals("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.", store.get("v")!!.error)
         assertTrue(File(store.dir("v"), "transcript.json").exists())
@@ -77,7 +84,7 @@ class PipelineTest {
 
     @Test fun retryAfterFailurePublishesOnce() = runBlocking {
         val published = mutableListOf<String>()
-        pipeline(translate = { _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }, published = published).run(job("v"))
+        pipeline(translate = { _, _, _, _ -> throw TranslationException("요청 한도를 넘었습니다. 조금 뒤에 다시 시도하세요.") }, published = published).run(job("v"))
         pipeline(published = published).run(store.get("v")!!.copy(stage = Stage.QUEUED))
         assertEquals(Stage.DONE, store.get("v")!!.stage)
         assertNull(store.get("v")!!.error)

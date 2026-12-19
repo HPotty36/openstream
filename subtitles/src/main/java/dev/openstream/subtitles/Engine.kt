@@ -29,8 +29,18 @@ interface SpeechSplitter : AutoCloseable {
     fun next(): SpeechChunk?
 }
 
-/** ReazonSpeech k2 v2 through sherpa-onnx; [hotwords] (glossary terms) switch on beam search to favour them. */
-class ReazonSpeechEngine(models: File, private val hotwords: List<String>) : SpeechEngine {
+/**
+ * ReazonSpeech k2 v2 through sherpa-onnx; [hotwords] (glossary terms) switch on beam search to favour them.
+ * The sound goes in with [padBefore] samples of silence in front and [padAfter] behind. Given a stretch cut tight,
+ * the model drops its last word ("入りま" for 入りました) and, in a stretch of ten seconds, seconds from the middle;
+ * with half a second before and a second after it gives them. Token times are in the sound as it was handed in.
+ */
+class ReazonSpeechEngine(
+    models: File,
+    private val hotwords: List<String>,
+    private val padBefore: Int = SAMPLE_RATE / 2,
+    private val padAfter: Int = SAMPLE_RATE,
+) : SpeechEngine {
     private val recognizer = OfflineRecognizer(
         null,
         OfflineRecognizerConfig(
@@ -54,10 +64,15 @@ class ReazonSpeechEngine(models: File, private val hotwords: List<String>) : Spe
     override fun transcribe(samples: FloatArray): List<TimedToken> {
         val stream = if (hotwords.isEmpty()) recognizer.createStream() else recognizer.createStream(hotwords.joinToString("/"))
         try {
-            stream.acceptWaveform(samples, SAMPLE_RATE)
+            val padded = FloatArray(padBefore + samples.size + padAfter)
+            samples.copyInto(padded, padBefore)
+            stream.acceptWaveform(padded, SAMPLE_RATE)
             recognizer.decode(stream)
             val result = recognizer.getResult(stream)
-            return result.tokens.zip(result.timestamps.toList()) { text, at -> TimedToken(text, at.toDouble()) }
+            val length = samples.size.toDouble() / SAMPLE_RATE
+            return result.tokens.zip(result.timestamps.toList()) { text, at ->
+                TimedToken(text, (at - padBefore.toDouble() / SAMPLE_RATE).coerceIn(0.0, length))
+            }
         } finally {
             stream.release()
         }

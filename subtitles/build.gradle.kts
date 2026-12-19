@@ -20,7 +20,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     // Media3's audio processors touch android.* only for logging, which the JVM tests can let return nothing.
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // LiveTranscribeTest runs the real recogniser on this computer when these are given.
+        unitTests.all { test ->
+            listOf("subsLive", "subsName", "subsTag", "subsJni").forEach { key ->
+                (project.findProperty(key) as String?)?.let { test.systemProperty(key, it) }
+            }
+            (project.findProperty("subsJni") as String?)?.let { test.systemProperty("java.library.path", it) }
+            test.testLogging.showStandardStreams = true
+            test.maxHeapSize = "2g"
+        }
+    }
 }
 
 // sherpa-onnx's native libraries come from its release archive at build time instead of living in git.

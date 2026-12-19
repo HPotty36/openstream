@@ -164,9 +164,9 @@ class Translator(
      * Subtitle lines into Korean, with [before] as context only; a line that cannot be understood comes back blank.
      * The answer may have a different number of lines; the subtitles queue then asks again in halves.
      */
-    suspend fun translateSubtitles(lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>): List<String> =
+    suspend fun translateSubtitles(lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>, title: String = ""): List<String> =
         withContext(Dispatchers.IO) {
-            parseArray(call(subtitlePrompt(glossary), subtitleRequest(lines, before), subtitleModel))
+            parseArray(call(subtitlePrompt(glossary), subtitleRequest(lines, before, title), subtitleModel))
         }
 
     /**
@@ -252,7 +252,7 @@ fun replyText(body: String): String {
 
 private const val SUBTITLE_SYSTEM = """You translate Japanese subtitles of a video into Korean. The video is often a Japanese professional baseball broadcast or a video about baseball.
 The Japanese lines come from automatic speech recognition. They have no punctuation and often contain a word written with wrong kanji that sounds the same (宇宙間 for 右中間, 2位ランナー for 二塁ランナー). Read them by sound and context and translate what was most likely said. Numbers come written in kanji: 九十 is 90, 二十三 is 23.
-The user message is a JSON object: "before" holds the lines just before, for context only; "lines" holds the lines to translate. Reply with only a JSON array of the same length and order as "lines", one Korean subtitle per line.
+The user message is a JSON object: "before" holds the lines just before, for context only; "lines" holds the lines to translate; "title", when it is there, is the video's title, which tells who and what the talk is about and how a name the recogniser got wrong should read. Reply with only a JSON array of the same length and order as "lines", one Korean subtitle per line.
 Every element of the reply is Korean; never return the Japanese, even corrected.
 A sentence often runs across lines: translate only what each line says, so the Korean reads on from one line to the next without saying anything twice.
 Write short, natural spoken Korean, the way Korean baseball broadcasts say it. Baseball terms: 二塁間 1·2루간, 三遊間 3·유간, 序盤 초반, 引っ張る 당겨 치다, ピッチャー返し 투수 강습 타구, 二巡目 타순 두 바퀴째. Write Japanese names of people and places in Hangul following 외래어 표기법. A name starting with a k or t sound takes ㄱ or ㄷ (戸郷 도고, 加藤 가토); spell each name the same way every time.
@@ -266,7 +266,8 @@ fun subtitlePrompt(glossary: List<GlossaryEntry>): String {
     return "$SUBTITLE_SYSTEM\nUse these Korean spellings:\n$terms"
 }
 
-fun subtitleRequest(lines: List<String>, before: List<String>): String = buildJsonObject {
+fun subtitleRequest(lines: List<String>, before: List<String>, title: String = ""): String = buildJsonObject {
+    if (title.isNotBlank()) put("title", title)
     put("before", JsonArray(before.map(::JsonPrimitive)))
     put("lines", JsonArray(lines.map(::JsonPrimitive)))
 }.toString()

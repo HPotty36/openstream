@@ -39,7 +39,8 @@ fun splitLines(
     return groups.mapIndexed { i, group ->
         val start = group.first().startSec
         val next = groups.getOrNull(i + 1)?.first()?.startSec
-        var end = if (next == null) min(endSec, start + maxSec) else minOf(next, group.last().startSec + 0.4, start + maxSec)
+        // The last line ends soon after its last sound, not where the stretch does: the rest may be noise.
+        var end = if (next == null) minOf(endSec, group.last().startSec + 0.6, start + maxSec) else minOf(next, group.last().startSec + 0.4, start + maxSec)
         if (end - start < 1.0) end = min(start + 1.0, next ?: Double.MAX_VALUE)
         JaLine(ms(start), ms(end), group.joinToString("") { it.text })
     }

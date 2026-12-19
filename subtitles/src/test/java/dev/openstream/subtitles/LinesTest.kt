@@ -45,6 +45,13 @@ class LinesTest {
         assertEquals(listOf("これは高橋遥人がセンターの前"), splitLines(head, endSec = 3.5).map { it.text })
     }
 
+    // Seen on the phone: one "あ" heard at the start of four seconds of crowd noise stayed up until the noise ended,
+    // touched the next line and was joined to it, so "佐野の打球は…" went up 3.8 s before it was said.
+    @Test fun theLastLineOfAStretchEndsSoonAfterItsLastSound() {
+        assertEquals(listOf(JaLine(0, 1000, "あ")), splitLines(toks("あ", 0.0, 0.1), endSec = 3.7))
+        assertEquals(listOf(JaLine(0, 1100, "高橋が打った")), splitLines(toks("高橋が打った", 0.0, 0.1), endSec = 6.0))
+    }
+
     @Test fun aLongLineIsCutInTwo() {
         assertEquals(listOf(15, 15), splitLines(toks("あ".repeat(30), 0.0, 0.1), 3.0).map { it.text.length })
         assertEquals(listOf(24), splitLines(toks("あ".repeat(24), 0.0, 0.1), 3.0).map { it.text.length })
