@@ -31,8 +31,10 @@ fun splitLines(
     val pauses = mutableListOf<MutableList<TimedToken>>()
     for ((i, token) in kept.withIndex()) {
         val line = pauses.lastOrNull()
+        val pause = if (line == null) 0.0 else token.startSec - line.last().startSec
+        // A word shouted long ("ゲーームセット") has a pause inside it; only a long one is taken for a break there.
         val newLine = line == null ||
-            chars(line) >= minChars && left[i] >= minChars && token.startSec - line.last().startSec > pauseSec
+            chars(line) >= minChars && left[i] >= minChars && pause > if (insideWord(line.last(), token)) 4 * pauseSec else pauseSec
         if (newLine) pauses += mutableListOf(token) else line += token
     }
     val groups = pauses.flatMap { fit(it, maxSec - 0.5, maxChars, minChars) }
@@ -95,6 +97,15 @@ private fun fit(line: List<TimedToken>, spanSec: Double, maxChars: Int, minChars
     return fit(line.subList(0, best), spanSec, maxChars, minChars) + fit(line.subList(best, line.size), spanSec, maxChars, minChars)
 }
 
+private const val NEVER_FIRST = "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーんン"
+
+/** True between two characters that are surely one word: a run of katakana, or a sound that never starts a word. */
+private fun insideWord(before: TimedToken, after: TimedToken): Boolean {
+    val a = before.text.last()
+    val b = after.text.first()
+    return b in NEVER_FIRST || a == 'っ' || a == 'ッ' || katakana(a) && katakana(b)
+}
+
 /**
  * How likely a word ends between two recognised characters. Japanese has no spaces, so this goes by the kind of
  * character: a run of kanji or of katakana is one word, a small kana or ー or ん never starts one, kana after a
@@ -104,7 +115,7 @@ private fun wordEnd(before: TimedToken, after: TimedToken): Double {
     val a = before.text.last()
     val b = after.text.first()
     var score = 0.0
-    if (b in "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶーんン") score -= 10
+    if (b in NEVER_FIRST) score -= 10
     if (kanji(a) && kanji(b) || katakana(a) && katakana(b)) score -= 3
     if (hiragana(a) && (kanji(b) || katakana(b))) score += 2
     if (a in "たすね") score += 1
@@ -129,13 +140,20 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000
     var carried: JaLine? = null
     for ((i, original) in lines.withIndex()) {
         val line = carried?.let { JaLine(it.startMs, original.endMs, it.text + original.text) } ?: original
+        val prev = out.lastOrNull()
+        // A stretch cut inside a word: the rest of the word is the start of this line.
+        if (carried == null && prev != null && (line.text.firstOrNull() ?: ' ') in NEVER_FIRST &&
+            line.startMs - prev.endMs <= joinGapMs && line.endMs - prev.startMs <= maxMs
+        ) {
+            out[out.lastIndex] = JaLine(prev.startMs, line.endMs, prev.text + line.text)
+            continue
+        }
         carried = null
         if (chars(line.text) >= minChars) {
             out += line
             continue
         }
         val next = lines.getOrNull(i + 1)
-        val prev = out.lastOrNull()
         when {
             next != null && next.startMs - line.endMs <= joinGapMs && next.endMs - line.startMs <= maxMs -> carried = line
             prev != null && line.startMs - prev.endMs <= joinGapMs && line.endMs - prev.startMs <= maxMs ->

@@ -10,6 +10,17 @@ private const val WINDOW = 512
 private const val MIN_UNHEARD_CHARS = 3
 
 /**
+ * [lines] without the end of the last one where [next], heard from [nextStartMs] on, begins with the same two or
+ * more characters and the line ended within half a second of there. A line that was all echo goes.
+ */
+internal fun withoutEcho(lines: List<JaLine>, next: String, nextStartMs: Long): List<JaLine> {
+    val last = lines.lastOrNull()?.takeIf { it.endMs >= nextStartMs - 500 } ?: return lines
+    val shared = (minOf(last.text.length, next.length) downTo 2).firstOrNull { last.text.takeLast(it) == next.take(it) } ?: return lines
+    val kept = last.text.dropLast(shared)
+    return if (kept.isEmpty()) lines.dropLast(1) else lines.dropLast(1) + last.copy(text = kept)
+}
+
+/**
  * Transcribes a 16 kHz mono 16-bit PCM file from where [previous] stopped. After every stretch of speech the
  * transcript so far goes to [checkpoint], so a restart goes on from there; the splitter re-reads anything it had
  * taken in but not yet handed out.
@@ -25,6 +36,7 @@ suspend fun transcribe(
     val totalSamples = pcm.length() / 2
     val base = previous.doneSamples.coerceAtMost(totalSamples)
     var state = previous.copy(complete = false)
+    var lastHeard = true
 
     // Sound too short to hold a word gives nothing: the recogniser fails on it.
     fun read(samples: FloatArray, fromSec: Double): List<TimedToken> =
@@ -52,9 +64,13 @@ suspend fun transcribe(
         val text = tokens.joinToString("") { it.text }
         // Over noise with no speech in it the recogniser still gives a sound or two ("あ", "うん"): not words.
         val scrap = !chunk.heard && text.count { !it.isWhitespace() } < MIN_UNHEARD_CHARS
+        // Sound the detector passed over is cut from the speech next to it wherever the detector says, which can be
+        // inside a word; both sides then hear the word.
+        val before = if (scrap || (chunk.heard && lastHeard)) state.lines else withoutEcho(state.lines, text, (startSec * 1000).toLong())
+        lastHeard = chunk.heard
         state = state.copy(
             doneSamples = end,
-            lines = if (scrap) state.lines else state.lines + splitLines(tokens, endSec),
+            lines = if (scrap) before else before + splitLines(tokens, endSec),
             missed = if (chunk.heard && isMissed(endSec - startSec, text)) state.missed + MissedSpan(start * 1000 / SAMPLE_RATE, end * 1000 / SAMPLE_RATE) else state.missed,
         )
         checkpoint(state)

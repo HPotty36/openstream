@@ -183,6 +183,34 @@ class TranscriberTest {
         assertEquals("ここでピッチャーの金丸にセンターの前", t.lines.joinToString("") { it.text })
     }
 
+    // Seen on the phone: a word said right where the sound before a stretch ends and the stretch begins was heard in
+    // both, and "それでは" came up twice.
+    @Test fun aWordHeardOnBothSidesOfACutIsSaidOnce() = runBlocking {
+        val splitter = object : SpeechSplitter {
+            private val ready = ArrayDeque<SpeechChunk>()
+            override fun accept(samples: FloatArray) {}
+            override fun flush() {
+                ready += SpeechChunk(0, FloatArray(64_000), heard = false)
+                ready += SpeechChunk(64_000, FloatArray(64_000))
+            }
+            override fun next() = ready.removeFirstOrNull()
+            override fun close() {}
+        }
+        var call = 0
+        val engine = object : SpeechEngine {
+            override fun transcribe(samples: FloatArray) = if (call++ == 0) toks("ここでそれでは", 3.0) else toks("それでは両チームの", 0.0)
+            override fun close() {}
+        }
+        val t = transcribe(pcm(8), Transcript(), engine, splitter, {}, {})
+        assertEquals("ここでそれでは両チームの", t.lines.joinToString("") { it.text })
+    }
+
+    @Test fun theSameWordSaidAgainAfterAPauseStays() = runBlocking {
+        val engine = FakeEngine(toks("ストライク", 0.1))
+        val t = transcribe(pcm(4), Transcript(), engine, FakeSplitter(), {}, {})
+        assertEquals(listOf("ストライク", "ストライク"), t.lines.map { it.text })
+    }
+
     @Test fun jsonRoundTrip() {
         val t = Transcript(5, true, listOf(JaLine(1, 2, "\"高\"")), listOf(MissedSpan(3, 4)))
         assertEquals(t, transcriptOf(t.toJson()))

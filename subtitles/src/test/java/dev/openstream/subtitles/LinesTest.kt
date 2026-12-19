@@ -52,6 +52,22 @@ class LinesTest {
         assertEquals(listOf(JaLine(0, 1100, "高橋が打った")), splitLines(toks("高橋が打った", 0.0, 0.1), endSec = 6.0))
     }
 
+    // Seen on the PC run: a shouted "ゲーームセット" and "ストラーイク" have a pause inside the word, and the lines came
+    // out "…抑えてゲー" + "ムセット" and "空振り二ス" + "トライク".
+    @Test fun aPauseInsideAWordDoesNotStartALine() {
+        val game = toks("松本剛が抑えてゲー", 0.0, 0.1) + toks("ムセット", 1.6, 0.1)
+        assertEquals(listOf("松本剛が抑えてゲームセット"), splitLines(game, endSec = 3.0).map { it.text })
+        val strike = toks("空振り二ス", 0.0, 0.1) + toks("トライク", 1.2, 0.1)
+        assertEquals(listOf("空振り二ストライク"), splitLines(strike, endSec = 3.0).map { it.text })
+        val small = toks("しっかりと振", 0.0, 0.1) + toks("って", 1.3, 0.1) + toks("いきました", 1.5, 0.1)
+        assertEquals(listOf("しっかりと振っていきました"), splitLines(small, endSec = 3.0).map { it.text })
+    }
+
+    @Test fun aLongPauseStartsALineEvenBetweenTwoKatakanaWords() {
+        val tokens = toks("ストライク", 0.0, 0.1) + toks("バッターアウト", 2.5, 0.1)
+        assertEquals(listOf("ストライク", "バッターアウト"), splitLines(tokens, endSec = 4.0).map { it.text })
+    }
+
     @Test fun aLongLineIsCutInTwo() {
         assertEquals(listOf(15, 15), splitLines(toks("あ".repeat(30), 0.0, 0.1), 3.0).map { it.text.length })
         assertEquals(listOf(24), splitLines(toks("あ".repeat(24), 0.0, 0.1), 3.0).map { it.text.length })
@@ -95,6 +111,12 @@ class LinesTest {
     @Test fun aWordOnItsOwnJoinsALineUpToASecondAway() {
         val lines = listOf(JaLine(32_250, 33_130, "逆転"), JaLine(33_740, 37_740, "先発の伊藤がはじき返していきました"))
         assertEquals(listOf(JaLine(32_250, 37_740, "逆転先発の伊藤がはじき返していきました")), dropFragments(lines))
+    }
+
+    // Seen on the PC run: a stretch cut inside a word left "…今シ" and "ョート" as two lines.
+    @Test fun aLineThatStartsInsideAWordJoinsTheOneBefore() {
+        val lines = listOf(JaLine(0, 2000, "この打球は今シ"), JaLine(2500, 3500, "ョートへ"), JaLine(9000, 10_000, "ッと上がる"))
+        assertEquals(listOf(JaLine(0, 3500, "この打球は今ショートへ"), lines[2]), dropFragments(lines))
     }
 
     @Test fun missedSpan() {
