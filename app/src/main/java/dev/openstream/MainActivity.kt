@@ -95,6 +95,29 @@ private val PLAYER_KEYS = setOf(
     KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_L, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
 )
 
+private fun startDownload(app: App, item: dev.openstream.platform.StreamItem, option: dev.openstream.platform.DownloadOption) {
+    val platform = app.platform(item.platform) ?: app.youtube
+    val renewal = dev.openstream.watch.StreamRenewal(fetch = {
+        kotlinx.coroutines.runBlocking {
+            platform.downloads(item.id).flatMap { listOfNotNull(it.videoUrl, it.audioUrl, it.fileUrl) }
+        }
+    })
+    app.downloads.start(item, option, renewal)
+    android.widget.Toast.makeText(app, "다운로드를 시작했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/** What a long press on a video in any list can do. */
+private fun itemActions(app: App) = dev.openstream.ui.ItemActions(
+    isLater = { app.library.contains(ItemList.LATER, it) },
+    // On the app's own scope: the menu that asked is gone before the list is written.
+    setLater = { item, save ->
+        app.scope.launch { if (save) app.library.put(ItemList.LATER, listOf(item)) else app.library.remove(ItemList.LATER, item) }
+        android.widget.Toast.makeText(app, if (save) "나중에 볼 동영상에 저장했습니다." else "나중에 볼 동영상에서 삭제했습니다.", android.widget.Toast.LENGTH_SHORT).show()
+    },
+    downloadOptions = { (app.platform(it.platform) ?: app.youtube).downloads(it.id) },
+    download = { item, option -> startDownload(app, item, option) },
+)
+
 class MainActivity : ComponentActivity() {
     /** Videos handed to the app from outside (another app, the subtitles notification), waiting to be opened. */
     private val opened = kotlinx.coroutines.channels.Channel<SavedFile>(capacity = 4)
@@ -110,7 +133,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val mode by app.settings.themeMode.collectAsState()
             AppTheme(mode) {
-                androidx.compose.runtime.CompositionLocalProvider(dev.openstream.translate.LocalAutoTranslate provides app.autoTranslate) {
+                val actions = androidx.compose.runtime.remember { itemActions(app) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    dev.openstream.translate.LocalAutoTranslate provides app.autoTranslate,
+                    dev.openstream.ui.LocalItemActions provides actions,
+                ) {
                     Root(app, opened)
                 }
             }
@@ -501,16 +528,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                             onProgress = { item, position ->
                                 app.scope.launch { app.library.put(ItemList.HISTORY, listOf(item), position) }
                             },
-                            onDownload = { item, option ->
-                                val platform = app.platform(item.platform) ?: app.youtube
-                                val renewal = dev.openstream.watch.StreamRenewal(fetch = {
-                                    kotlinx.coroutines.runBlocking {
-                                        platform.downloads(item.id).flatMap { listOfNotNull(it.videoUrl, it.audioUrl, it.fileUrl) }
-                                    }
-                                })
-                                app.downloads.start(item, option, renewal)
-                                android.widget.Toast.makeText(app, "다운로드를 시작했습니다.", android.widget.Toast.LENGTH_SHORT).show()
-                            },
+                            onDownload = { item, option -> startDownload(app, item, option) },
                             skipSegments = { item ->
                                 val videoId = dev.openstream.sponsor.youtubeVideoId(item.id)
                                     ?.takeIf { item.platform == dev.openstream.platform.PlatformId.YOUTUBE && app.settings.sponsorBlock.value }

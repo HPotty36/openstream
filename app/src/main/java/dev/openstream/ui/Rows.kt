@@ -27,6 +27,10 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -225,6 +229,15 @@ fun Modifier.openOrShare(context: Context, link: String?, title: String?, onClic
     if (link == null) clickable(onClick = onClick)
     else combinedClickable(onLongClickLabel = "공유", onLongClick = { context.share(link, title) }, onClick = onClick)
 
+/** A tap opens the video; a long press opens its menu (keep for later, download, share). */
+@Composable
+fun Modifier.openOrMenu(item: StreamItem, onClick: () -> Unit): Modifier {
+    val actions = LocalItemActions.current ?: return openOrShare(LocalContext.current, shareLink(item), item.title, onClick)
+    var open by remember { mutableStateOf(false) }
+    if (open) ItemMenu(item, actions) { open = false }
+    return combinedClickable(onLongClickLabel = "메뉴", onLongClick = { open = true }, onClick = onClick)
+}
+
 /** [watched]: see [Thumbnail]. [note]: a short line in the accent color under the rest, such as which one is next. */
 @Composable
 fun VideoRow(
@@ -235,8 +248,7 @@ fun VideoRow(
     watched: Float? = null,
     note: String? = null,
 ) {
-    val context = LocalContext.current
-    Row(Modifier.fillMaxWidth().openOrShare(context, shareLink(item), item.title, onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Row(Modifier.fillMaxWidth().openOrMenu(item, onClick).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Thumbnail(item, Modifier.width(152.dp), watched)
         Spacer(Modifier.width(12.dp))
         Column {
