@@ -69,7 +69,7 @@ Anthropic API 키를 넣으면 한국어도 영어도 아닌 영상 제목과 �
 
 ### 자막
 받아 둔 일본어 영상에 한국어 자막을 만듭니다. 보관함 다운로드 칸에서 영상마다 **자막 만들기**를 누르면 대기열에 들어가고, 앱을 닫아도 이어서 만듭니다.
-- **받아쓰기** — 폰 안에서 ReazonSpeech(sherpa-onnx)로 받아씁니다. 처음 한 번 받아쓰기 모델(약 160MB)을 받습니다. 관중 함성에 묻혀 말소리로 잡히지 않은 구간도 받아씁니다. 원플러스 8에서 8분 영상은 번역까지 2분쯤 걸렸습니다.
+- **받아쓰기** — 폰 안에서 Kanaria(sherpa-onnx)로 받아씁니다. 처음 한 번 받아쓰기 모델(약 290MB)을 받습니다. 관중 함성에 묻혀 말소리로 잡히지 않은 구간도 받아씁니다. 원플러스 8에서 8분 영상은 번역까지 2분쯤 걸렸습니다.
 - **번역** — 받아쓴 일본어를 Claude로 번역합니다. API 키가 없으면 받아쓰기까지만 해 두었다가, 키를 저장하면 이어서 번역합니다.
 - **용어집** — **설정 → 자막 → 용어집**에 선수 이름처럼 자주 틀리는 말을 일본어·한국어로 등록하면 받아쓰기와 번역에 반영합니다. 고친 뒤에는 이미 만든 자막을 번역만 다시 할 수 있습니다.
 - **SRT 파일** — 앱으로 받은 영상은 같은 폴더에 같은 이름의 `.srt`를 만들어서 다른 플레이어에서도 자막이 붙습니다. 다른 곳에 있는 영상은 앱 안에서만 붙고, **영상 폴더에도 저장**으로 영상 옆에 둘 수 있습니다.
@@ -138,4 +138,4 @@ app/src/main/java/dev/openstream/
 
 개인 취미 프로젝트입니다. YouTube, 네이버(치지직), Twitch, VK와 관련이 없고, 각 서비스의 공식 API가 아닌 공개된 웹 응답을 읽습니다. 서비스가 바뀌면 예고 없이 동작하지 않을 수 있습니다. 화면 예시의 영상과 채널 이미지는 각 권리자의 것입니다.
 
-YouTube 읽기에 [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)(GPL-3.0)를 쓰고, 스폰서 구간은 [SponsorBlock](https://sponsor.ajay.app)에서 받습니다. 자막 받아쓰기에는 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)(Apache-2.0)와 [ReazonSpeech k2 v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2)(Apache-2.0) 모델을 씁니다. 이 저장소는 [GPL-3.0](LICENSE)으로 배포합니다.
+YouTube 읽기에 [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)(GPL-3.0)를 쓰고, 스폰서 구간은 [SponsorBlock](https://sponsor.ajay.app)에서 받습니다. 자막 받아쓰기에는 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)(Apache-2.0)와 [Kanaria v1.0](https://huggingface.co/Parakeet-Inc/kanaria)(Apache-2.0) 모델을 씁니다. 이 저장소는 [GPL-3.0](LICENSE)으로 배포합니다.

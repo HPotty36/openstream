@@ -11,19 +11,22 @@ import kotlinx.coroutines.withContext
 /** A file the speech engine needs, where it comes from and its exact size, which is how it is checked. */
 data class ModelFile(val name: String, val url: String, val bytes: Long)
 
-private const val REAZON = "https://huggingface.co/reazon-research/reazonspeech-k2-v2/resolve/main"
+private const val KANARIA_URL = "https://huggingface.co/Parakeet-Inc/kanaria/resolve/v1.0/onnx/v1_0"
 
-/** ReazonSpeech k2 v2 (int8) and Silero VAD. */
-val REAZONSPEECH = listOf(
-    ModelFile("encoder-epoch-99-avg-1.int8.onnx", "$REAZON/encoder-epoch-99-avg-1.int8.onnx", 154_670_139),
-    ModelFile("decoder-epoch-99-avg-1.int8.onnx", "$REAZON/decoder-epoch-99-avg-1.int8.onnx", 2_959_337),
-    ModelFile("joiner-epoch-99-avg-1.int8.onnx", "$REAZON/joiner-epoch-99-avg-1.int8.onnx", 2_696_970),
-    ModelFile("tokens.txt", "$REAZON/tokens.txt", 45_754),
+/**
+ * Kanaria v1.0 (encoder in int8) and Silero VAD. Kanaria took over from ReazonSpeech k2 v2: on a baseball
+ * highlight reel it heard about a sixth more of what was said, at the same speed.
+ */
+val KANARIA = listOf(
+    ModelFile("encoder.q8.onnx", "$KANARIA_URL/encoder.q8.onnx", 264_416_316),
+    ModelFile("decoder.onnx", "$KANARIA_URL/decoder.onnx", 11_796_276),
+    ModelFile("joiner.onnx", "$KANARIA_URL/joiner.onnx", 10_748_942),
+    ModelFile("tokens.txt", "$KANARIA_URL/tokens.txt", 45_861),
     ModelFile("silero_vad.onnx", "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", 643_854),
 )
 
 /** The model files in [dir]: which are there, and fetching the rest. */
-class ModelFiles(val dir: File, val files: List<ModelFile> = REAZONSPEECH) {
+class ModelFiles(val dir: File, val files: List<ModelFile> = KANARIA) {
     val totalBytes: Long = files.sumOf { it.bytes }
 
     /** Absent, or not the size it should be (a download that was cut off). */

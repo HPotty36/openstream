@@ -17,7 +17,7 @@ class LiveTranscribeTest {
         assumeTrue(dir.isNotEmpty())
         val name = System.getProperty("subsName") ?: "m"
         val tag = System.getProperty("subsTag") ?: "out"
-        val models = File(dir, "models")
+        val models = File(dir, System.getProperty("subsModels") ?: "kmodels")
         // Windows keeps an older onnxruntime.dll of its own; the one sherpa-onnx came with has to be loaded first.
         System.getProperty("subsJni")?.let { jni ->
             listOf("onnxruntime.dll", "sherpa-onnx-jni.dll").map { File(jni, it) }.filter { it.exists() }.forEach { System.load(it.absolutePath) }
@@ -25,7 +25,9 @@ class LiveTranscribeTest {
         val started = System.nanoTime()
         // Every stretch the splitter hands out and every reading of the recogniser, for looking into a bad line.
         val log = StringBuilder()
-        val transcript = ReazonSpeechEngine(models, emptyList()).use { real ->
+        // SUBS_HOT=word,word in the environment reads with those as glossary terms, the way a job with a glossary does.
+        val hotwords = System.getenv("SUBS_HOT").orEmpty().split(',').filter { it.isNotBlank() }
+        val transcript = KanariaEngine(models, hotwords).use { real ->
             val engine = object : SpeechEngine by real {
                 override fun transcribe(samples: FloatArray): List<TimedToken> = real.transcribe(samples).also { tokens ->
                     log.append("  read %.2fs: ".format(samples.size / SAMPLE_RATE.toDouble()))

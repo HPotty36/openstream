@@ -18,7 +18,7 @@ fun ModelDialog(metered: Boolean, onDownload: () -> Unit, onDismiss: () -> Unit)
         title = { Text("받아쓰기 모델 받기") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("자막을 만들려면 받아쓰기 모델(약 160MB)을 먼저 받아야 합니다.")
+                Text("자막을 만들려면 받아쓰기 모델(약 290MB)을 먼저 받아야 합니다.")
                 if (metered) Text("지금은 모바일 데이터에 연결되어 있습니다.")
             }
         },

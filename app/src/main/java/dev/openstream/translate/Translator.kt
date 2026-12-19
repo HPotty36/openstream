@@ -251,7 +251,7 @@ fun replyText(body: String): String {
 }
 
 private const val SUBTITLE_SYSTEM = """You translate Japanese subtitles of a video into Korean. The video is often a Japanese professional baseball broadcast or a video about baseball.
-The Japanese lines come from automatic speech recognition. They have no punctuation and often contain a word written with wrong kanji that sounds the same (宇宙間 for 右中間, 2位ランナー for 二塁ランナー). Read them by sound and context and translate what was most likely said. Numbers come written in kanji: 九十 is 90, 二十三 is 23.
+The Japanese lines come from automatic speech recognition. They have little punctuation, and what is there may sit in the wrong place. They often contain a word written with wrong kanji that sounds the same (宇宙間 for 右中間, 2位ランナー for 二塁ランナー). Read them by sound and context and translate what was most likely said. Numbers come written in kanji: 九十 is 90, 二十三 is 23. Two numbers said one after the other come with nothing between them, so read them by what makes sense in the game: 三対二十一点差 is 3対2, 1点差 (3 to 2, a one-run game), never 3 to 21.
 The user message is a JSON object: "before" holds the lines just before, for context only; "lines" holds the lines to translate; "title", when it is there, is the video's title, which tells who and what the talk is about and how a name the recogniser got wrong should read. Reply with only a JSON array of the same length and order as "lines", one Korean subtitle per line.
 Every element of the reply is Korean; never return the Japanese, even corrected.
 A sentence often runs across lines: translate only what each line says, so the Korean reads on from one line to the next without saying anything twice.

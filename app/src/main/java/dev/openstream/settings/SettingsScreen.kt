@@ -220,7 +220,7 @@ private fun Subtitles(settings: AppSettings, models: ModelFiles, onGlossary: () 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text("받아쓰기 모델")
-            Note(if (installed) "받음 · 약 160MB" else "받지 않음")
+            Note(if (installed) "받음 · 약 290MB" else "받지 않음")
         }
         if (installed) TextButton(onClick = { models.delete(); installed = false }) { Text("지우기") }
     }

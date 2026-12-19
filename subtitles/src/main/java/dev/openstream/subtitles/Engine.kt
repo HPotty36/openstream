@@ -30,12 +30,13 @@ interface SpeechSplitter : AutoCloseable {
 }
 
 /**
- * ReazonSpeech k2 v2 through sherpa-onnx; [hotwords] (glossary terms) switch on beam search to favour them.
+ * Kanaria v1.0 through sherpa-onnx; [hotwords] (glossary terms) switch on beam search to favour them.
  * The sound goes in with [padBefore] samples of silence in front and [padAfter] behind. Given a stretch cut tight,
- * the model drops its last word ("入りま" for 入りました) and, in a stretch of ten seconds, seconds from the middle;
- * with half a second before and a second after it gives them. Token times are in the sound as it was handed in.
+ * a model of this kind drops its last word ("入りま" for 入りました) and, in a stretch of ten seconds, seconds from
+ * the middle; with half a second before and a second after it gives them. Token times are in the sound as it was
+ * handed in.
  */
-class ReazonSpeechEngine(
+class KanariaEngine(
     models: File,
     private val hotwords: List<String>,
     private val padBefore: Int = SAMPLE_RATE / 2,
@@ -47,9 +48,9 @@ class ReazonSpeechEngine(
             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
             modelConfig = OfflineModelConfig(
                 transducer = OfflineTransducerModelConfig(
-                    encoder = File(models, "encoder-epoch-99-avg-1.int8.onnx").path,
-                    decoder = File(models, "decoder-epoch-99-avg-1.int8.onnx").path,
-                    joiner = File(models, "joiner-epoch-99-avg-1.int8.onnx").path,
+                    encoder = File(models, "encoder.q8.onnx").path,
+                    decoder = File(models, "decoder.onnx").path,
+                    joiner = File(models, "joiner.onnx").path,
                 ),
                 tokens = File(models, "tokens.txt").path,
                 numThreads = 4,

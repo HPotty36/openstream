@@ -71,7 +71,7 @@ Videos are saved to `Download/OpenStream` and play from the library. YouTube's s
 
 ### Subtitles
 Korean subtitles for downloaded Japanese videos. **자막 만들기** on a video in the library's download list puts it in a queue that keeps running with the app closed.
-- **Transcription** on the phone with ReazonSpeech (sherpa-onnx). The speech model (about 160 MB) is downloaded once, the first time. Stretches drowned out by a cheering crowd are transcribed too. On a OnePlus 8 an 8-minute video took about two minutes, translation included.
+- **Transcription** on the phone with Kanaria (sherpa-onnx). The speech model (about 290 MB) is downloaded once, the first time. Stretches drowned out by a cheering crowd are transcribed too. On a OnePlus 8 an 8-minute video took about two minutes, translation included.
 - **Translation** of the Japanese lines with Claude. Without an API key the video is transcribed and waits; saving a key carries on with the translation.
 - **Glossary** in **설정 → 자막 → 용어집**: Japanese and Korean spellings of names and words that come out wrong, used in transcription and translation. After a change, subtitles already made can be translated again without transcribing.
 - **SRT files**: videos the app downloaded get an `.srt` of the same name next to them, so other players pick it up too. Videos from elsewhere get subtitles inside the app, and **영상 폴더에도 저장** puts the `.srt` beside them.
@@ -114,4 +114,4 @@ The APK lands in `app/build/outputs/apk/debug/`. Debug builds use a different ap
 
 A personal hobby project, not affiliated with YouTube, NAVER (CHZZK), Twitch or VK. It reads public web responses, not official APIs, and can stop working without notice when a service changes. Videos and channel images in the screenshots belong to their owners.
 
-YouTube is read with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0); sponsor segments come from [SponsorBlock](https://sponsor.ajay.app). Subtitles are transcribed with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and the [ReazonSpeech k2 v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2) model (Apache-2.0). This repository is licensed under [GPL-3.0](LICENSE).
+YouTube is read with [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0); sponsor segments come from [SponsorBlock](https://sponsor.ajay.app). Subtitles are transcribed with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) and the [Kanaria v1.0](https://huggingface.co/Parakeet-Inc/kanaria) model (Apache-2.0). This repository is licensed under [GPL-3.0](LICENSE).

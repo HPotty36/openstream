@@ -16,7 +16,7 @@ import dev.openstream.subtitles.GapFill
 import dev.openstream.subtitles.JobStore
 import dev.openstream.subtitles.ModelFiles
 import dev.openstream.subtitles.Preroll
-import dev.openstream.subtitles.ReazonSpeechEngine
+import dev.openstream.subtitles.KanariaEngine
 import dev.openstream.subtitles.SileroSplitter
 import dev.openstream.subtitles.Stage
 import dev.openstream.subtitles.SubtitleJob
@@ -64,7 +64,11 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     val downloads: dev.openstream.download.Downloads by lazy { dev.openstream.download.Downloads(this, http, scope, ::forgetSubtitles) }
 
     val subtitleJobs: JobStore by lazy { JobStore(File(filesDir, "subtitles")) }
-    val models: ModelFiles by lazy { ModelFiles(File(filesDir, "models/reazonspeech-k2-v2")) }
+    val models: ModelFiles by lazy {
+        // The speech model before 0.8.0: 160 MB nothing reads any more.
+        File(filesDir, "models/reazonspeech-k2-v2").deleteRecursively()
+        ModelFiles(File(filesDir, "models/kanaria-v1"))
+    }
     val subtitleFiles: SubtitleFiles by lazy { SubtitleFiles(this, subtitleJobs) }
 
     // The key is looked up when the translation starts, not when the job does: a key saved while a long video is
@@ -75,7 +79,7 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             cacheRoot = File(cacheDir, "subtitles"),
             models = models,
             extract = { uri, out, progress -> AudioExtractor(this).extract(Uri.parse(uri), out, progress) },
-            engine = { hotwords -> ReazonSpeechEngine(models.dir, hotwords) },
+            engine = { hotwords -> KanariaEngine(models.dir, hotwords) },
             splitter = { GapFill(Preroll(SileroSplitter(models.file("silero_vad.onnx")))) },
             glossary = { library.glossary() },
             translate = translator::translateSubtitles,

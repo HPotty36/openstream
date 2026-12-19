@@ -17,6 +17,6 @@ class ModelFilesTest {
     }
 
     @Test fun knowsTheRealSizes() {
-        assertEquals(161_016_054L, ModelFiles(createTempDirectory().toFile()).totalBytes)
+        assertEquals(287_651_249L, ModelFiles(createTempDirectory().toFile()).totalBytes)
     }
 }

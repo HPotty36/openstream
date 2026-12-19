@@ -25,7 +25,7 @@ fun splitLines(
     maxChars: Int = 24,
     minChars: Int = 3,
 ): List<JaLine> {
-    val kept = settled(tokens.filter { it.text.isNotBlank() }, pauseSec, minChars)
+    val kept = settled(withMarks(tokens.filter { it.text.isNotBlank() }), pauseSec, minChars)
     val left = IntArray(kept.size + 1)
     for (i in kept.indices.reversed()) left[i] = left[i + 1] + kept[i].text.length
     val pauses = mutableListOf<MutableList<TimedToken>>()
@@ -46,6 +46,24 @@ fun splitLines(
         if (end - start < 1.0) end = min(start + 1.0, next ?: Double.MAX_VALUE)
         JaLine(ms(start), ms(end), group.joinToString("") { it.text })
     }
+}
+
+private const val SENTENCE_END = "。！？!?"
+private const val MARKS = "$SENTENCE_END、，,.…"
+
+/**
+ * The recogniser writes 、。！？ as tokens of their own and times them where the stretch ends, not where the word
+ * before them does. Each goes onto the token before it, so it takes no time and never starts a line; one with
+ * nothing before it goes.
+ */
+private fun withMarks(tokens: List<TimedToken>): List<TimedToken> {
+    val out = mutableListOf<TimedToken>()
+    for (token in tokens) {
+        if (token.text.all { it in MARKS }) {
+            if (out.isNotEmpty()) out[out.lastIndex] = out.last().copy(text = out.last().text + token.text)
+        } else out += token
+    }
+    return out
 }
 
 /**
@@ -119,6 +137,7 @@ private fun wordEnd(before: TimedToken, after: TimedToken): Double {
     if (kanji(a) && kanji(b) || katakana(a) && katakana(b)) score -= 3
     if (hiragana(a) && (kanji(b) || katakana(b))) score += 2
     if (a in "たすね") score += 1
+    if (a in SENTENCE_END) score += 4 else if (a in MARKS) score += 2
     return score + ((after.startSec - before.startSec - 0.15) * 5).coerceIn(0.0, 2.5)
 }
 
@@ -149,10 +168,13 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000
             continue
         }
         carried = null
-        if (chars(line.text) >= minChars) {
+        val closed = line.text.lastOrNull()?.let { it in SENTENCE_END } == true
+        if (letters(line.text) >= minChars || closed && line.text.any { kanji(it) || katakana(it) }) {
             out += line
             continue
         }
+        // A sound the recogniser closed with a mark ("うん。", "あっ！") is whole, and not a word: it joins nothing.
+        if (closed) continue
         val next = lines.getOrNull(i + 1)
         when {
             next != null && next.startMs - line.endMs <= joinGapMs && next.endMs - line.startMs <= maxMs -> carried = line
@@ -167,5 +189,11 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000
 fun isMissed(durationSec: Double, text: String): Boolean = durationSec > 5.0 && chars(text) <= 3
 
 private fun chars(text: String) = text.count { !it.isWhitespace() }
+
+/** The characters of [text] that are said: not spaces, not marks. */
+internal fun letters(text: String) = text.count { !it.isWhitespace() && it !in MARKS }
+
+/** [text] without the marks it ends with. */
+internal fun withoutEndMarks(text: String) = text.trimEnd { it in MARKS || it.isWhitespace() }
 
 private fun ms(sec: Double): Long = (sec * 1000).roundToLong()

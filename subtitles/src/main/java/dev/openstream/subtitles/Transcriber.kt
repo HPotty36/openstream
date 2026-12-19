@@ -15,8 +15,9 @@ private const val MIN_UNHEARD_CHARS = 3
  */
 internal fun withoutEcho(lines: List<JaLine>, next: String, nextStartMs: Long): List<JaLine> {
     val last = lines.lastOrNull()?.takeIf { it.endMs >= nextStartMs - 500 } ?: return lines
-    val shared = (minOf(last.text.length, next.length) downTo 2).firstOrNull { last.text.takeLast(it) == next.take(it) } ?: return lines
-    val kept = last.text.dropLast(shared)
+    val said = withoutEndMarks(last.text)
+    val shared = (minOf(said.length, next.length) downTo 2).firstOrNull { said.takeLast(it) == next.take(it) } ?: return lines
+    val kept = said.dropLast(shared)
     return if (kept.isEmpty()) lines.dropLast(1) else lines.dropLast(1) + last.copy(text = kept)
 }
 
@@ -63,7 +64,7 @@ suspend fun transcribe(
         }
         val text = tokens.joinToString("") { it.text }
         // Over noise with no speech in it the recogniser still gives a sound or two ("あ", "うん"): not words.
-        val scrap = !chunk.heard && text.count { !it.isWhitespace() } < MIN_UNHEARD_CHARS
+        val scrap = !chunk.heard && letters(text) < MIN_UNHEARD_CHARS
         // Sound the detector passed over is cut from the speech next to it wherever the detector says, which can be
         // inside a word; both sides then hear the word.
         val before = if (scrap || (chunk.heard && lastHeard)) state.lines else withoutEcho(state.lines, text, (startSec * 1000).toLong())
