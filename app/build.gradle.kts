@@ -21,9 +21,9 @@ android {
         applicationId = "dev.openstream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 24
+        versionCode = 25
         // -PversionName=… builds an older-numbered copy, to try the in-app update against a real release.
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.8.0"
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.8.1"
     }
     signingConfigs {
         create("release") {

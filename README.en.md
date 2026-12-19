@@ -72,7 +72,7 @@ Videos are saved to `Download/OpenStream` and play from the library. YouTube's s
 ### Subtitles
 Korean subtitles for downloaded Japanese videos. **자막 만들기** on a video in the library's download list puts it in a queue that keeps running with the app closed.
 - **Transcription** on the phone with Kanaria (sherpa-onnx). The speech model (about 290 MB) is downloaded once, the first time. Stretches drowned out by a cheering crowd are transcribed too. On a OnePlus 8 an 8-minute video took about two minutes, translation included.
-- **Translation** of the Japanese lines with Claude. Without an API key the video is transcribed and waits; saving a key carries on with the translation.
+- **Translation** of the Japanese lines with Claude (Sonnet), at roughly $0.08 for a 13-minute video. Without an API key the video is transcribed and waits; saving a key carries on with the translation.
 - **Glossary** in **설정 → 자막 → 용어집**: Japanese and Korean spellings of names and words that come out wrong, used in transcription and translation. After a change, subtitles already made can be translated again without transcribing.
 - **SRT files**: videos the app downloaded get an `.srt` of the same name next to them, so other players pick it up too. Videos from elsewhere get subtitles inside the app, and **영상 폴더에도 저장** puts the `.srt` beside them.
 - **Other videos** open from **다른 영상 열기** in the download list or from another app's open and share menus, and can get subtitles the same way.

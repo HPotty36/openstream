@@ -7,8 +7,12 @@ import kotlinx.coroutines.flow.StateFlow
 /** Comments and chat are a lot of short text and little thinking, so the fast model translates them. */
 const val TRANSLATION_MODEL = "claude-haiku-5-5"
 
-/** Subtitles also fix misheard words, so this is the one to raise if the fast model turns out too weak for them. */
-const val SUBTITLE_MODEL = TRANSLATION_MODEL
+/**
+ * Subtitles also fix misheard words, and the fast model left them as heard: セーブ written 西武 became the team
+ * 세이부, ジャイアンツ became 라이온즈. This one read them right, at twenty times the price: about 100 won for a
+ * 13-minute video.
+ */
+const val SUBTITLE_MODEL = "claude-sonnet-5-5"
 
 enum class ThemeMode(val id: String) { SYSTEM("system"), LIGHT("light"), DARK("dark") }
 
