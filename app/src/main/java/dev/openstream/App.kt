@@ -113,6 +113,17 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         }
     }
 
+    /**
+     * Makes a finished video's subtitles again from the sound up, as the app hears and times speech now. The
+     * published SRT is written over when the new one is done.
+     */
+    fun remakeSubtitles(uri: Uri, title: String) {
+        val key = uri.toString()
+        if (subtitleJobs.get(key)?.stage != Stage.DONE) return
+        listOf("transcript.json", "ko.srt").forEach { File(subtitleJobs.dir(key), it).delete() }
+        queueSubtitles(uri, title)
+    }
+
     /** Jobs that stopped for want of a (working) API key go on once one is saved. */
     private fun resumeWaitingSubtitles() {
         scope.launch(Dispatchers.IO) {

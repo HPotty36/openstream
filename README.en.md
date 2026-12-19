@@ -77,6 +77,7 @@ Korean subtitles for downloaded Japanese videos. **자막 만들기** on a video
 - **SRT files**: videos the app downloaded get an `.srt` of the same name next to them, so other players pick it up too. Videos from elsewhere get subtitles inside the app, and **영상 폴더에도 저장** puts the `.srt` beside them.
 - **Other videos** open from **다른 영상 열기** in the download list or from another app's open and share menus, and can get subtitles the same way.
 - **Charging only**: a switch in the settings to make subtitles only while the phone charges.
+- **Making them again**: **자막 다시 만들기** on a video that has subtitles starts over from transcription, for subtitles made before the app got better at it.
 - Japanese only for now. Stretches where speech was probably missed are counted as "빠진 구간".
 
 ### Importing subscriptions
@@ -85,7 +86,8 @@ Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscrip
 ### Also
 - **Tablets and external monitors**: side navigation, grids, and comments beside the video
 - **Notifications** for new uploads and streams going live, checked every 30 minutes; off by default
-- **Sharing** from the video screen, the channel screen, or a long press in any list sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv, vkvideo.ru); videos and replays can be shared from the moment you're at
+- **Video menu**: a long press on a video in any list offers watch later, download and share
+- **Sharing** from the video screen, the channel screen, or a long press on a channel or playlist sends the platform's own address (youtu.be, chzzk.naver.com, twitch.tv, vkvideo.ru); videos and replays can be shared from the moment you're at
 - **Themes**: system, light, dark (pure black)
 - **Backup** of subscriptions, watch later, history, saved playlists and the glossary to one file
 
@@ -94,7 +96,7 @@ Pick the zip from [Google Takeout](https://takeout.google.com) (YouTube subscrip
 1. Create an API key in the [Anthropic Console](https://console.anthropic.com).
 2. Save it under **Settings → 번역**.
 
-The key is encrypted with the Android Keystore and stays on the device; it is not written to backups. Only text being translated is sent to Anthropic: titles and channel names that are neither Korean nor English when they appear on screen, and comments, descriptions and chat when you translate them or turn chat translation on; for subtitles, the transcribed Japanese lines, never the video or its sound. Usage is billed to your Anthropic account.
+The key is encrypted with the Android Keystore and stays on the device; it is not written to backups. Only text being translated is sent to Anthropic: titles and channel names that are neither Korean nor English when they appear on screen, and comments, descriptions and chat when you translate them or turn chat translation on; for subtitles, the transcribed Japanese lines and the video's title, never the video or its sound. Usage is billed to your Anthropic account.
 
 ## Building
 

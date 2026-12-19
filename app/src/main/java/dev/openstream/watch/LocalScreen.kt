@@ -77,6 +77,7 @@ fun LocalScreen(
     job: SubtitleJob?,
     subtitle: File?,
     onMakeSubtitles: () -> Unit,
+    onRemakeSubtitles: () -> Unit,
     onSaveToFolder: (() -> Unit)?,
     active: Boolean,
     pip: Boolean,
@@ -87,6 +88,16 @@ fun LocalScreen(
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(true) }
+    var askRemake by remember { mutableStateOf(false) }
+    if (askRemake) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { askRemake = false },
+            title = { Text("자막 다시 만들기") },
+            text = { Text("소리를 처음부터 다시 받아쓰고 번역합니다. 번역에는 API 사용료가 다시 듭니다.") },
+            confirmButton = { TextButton(onClick = { askRemake = false; onRemakeSubtitles() }) { Text("다시 만들기") } },
+            dismissButton = { TextButton(onClick = { askRemake = false }) { Text("취소") } },
+        )
+    }
     val player = remember {
         buildPlayer(context).apply {
             setMediaItem(localItem(uri, subtitle))
@@ -152,6 +163,7 @@ fun LocalScreen(
             Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {
                 val colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
                 if (subtitle == null) TextButton(onClick = onMakeSubtitles, colors = colors) { Text(statusLabel(job)) }
+                if (subtitle != null) TextButton(onClick = { askRemake = true }, colors = colors) { Text("자막 다시 만들기") }
                 if (subtitle != null && onSaveToFolder != null) TextButton(onClick = onSaveToFolder, colors = colors) { Text("영상 폴더에도 저장") }
             }
         }

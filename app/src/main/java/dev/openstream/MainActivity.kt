@@ -474,6 +474,10 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                     subtitle = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE }
                                         ?.let { File(app.subtitleJobs.dir(it.uri), "ko.srt") },
                                     onMakeSubtitles = { onMakeSubtitles(screen.file) },
+                                    onRemakeSubtitles = {
+                                        app.remakeSubtitles(screen.file.uri, screen.file.title)
+                                        Toast.makeText(subtitlesContext, "대기열에 넣었습니다.", Toast.LENGTH_SHORT).show()
+                                    },
                                     // Subtitles of a video outside the app's folder are only in the app until saved beside it.
                                     onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
                                         ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
