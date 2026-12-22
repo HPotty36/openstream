@@ -256,7 +256,8 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     // Subtitles: one way in from the library and from the player.
     val jobs by app.subtitleJobs.jobs.collectAsState()
     val subtitlesContext = androidx.compose.ui.platform.LocalContext.current
-    var askModel by remember { mutableStateOf<SavedFile?>(null) }
+    // What to go on with once the user agrees to the model download.
+    var askModel by remember { mutableStateOf<(() -> Unit)?>(null) }
     val queueSubtitles: (SavedFile) -> Unit = { file ->
         app.queueSubtitles(file.uri, file.title)
         Toast.makeText(subtitlesContext, "대기열에 넣었습니다. 일본어 영상용입니다.", Toast.LENGTH_SHORT).show()
@@ -268,14 +269,22 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                 Toast.makeText(subtitlesContext, "이 기기에서는 자막을 만들 수 없습니다.", Toast.LENGTH_SHORT).show()
             // A job under way or finished stays as it is; a failed one or one waiting for a key goes on.
             stage != null && stage != Stage.FAILED && stage != Stage.WAITING_FOR_KEY -> {}
-            app.models.missing().isNotEmpty() -> askModel = file
+            app.models.missing().isNotEmpty() -> askModel = { queueSubtitles(file) }
             else -> queueSubtitles(file)
         }
     }
-    askModel?.let { file ->
+    // Making subtitles again needs the model too, and after an update that changed it the phone does not have it.
+    val onRemakeSubtitles: (SavedFile) -> Unit = { file ->
+        val remake = {
+            app.remakeSubtitles(file.uri, file.title)
+            Toast.makeText(subtitlesContext, "대기열에 넣었습니다.", Toast.LENGTH_SHORT).show()
+        }
+        if (app.models.missing().isNotEmpty()) askModel = remake else remake()
+    }
+    askModel?.let { goOn ->
         ModelDialog(
             metered = isMetered(subtitlesContext),
-            onDownload = { askModel = null; queueSubtitles(file) },
+            onDownload = { askModel = null; goOn() },
             onDismiss = { askModel = null },
         )
     }
@@ -474,10 +483,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                     subtitle = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE }
                                         ?.let { File(app.subtitleJobs.dir(it.uri), "ko.srt") },
                                     onMakeSubtitles = { onMakeSubtitles(screen.file) },
-                                    onRemakeSubtitles = {
-                                        app.remakeSubtitles(screen.file.uri, screen.file.title)
-                                        Toast.makeText(subtitlesContext, "대기열에 넣었습니다.", Toast.LENGTH_SHORT).show()
-                                    },
+                                    onRemakeSubtitles = { onRemakeSubtitles(screen.file) },
                                     // Subtitles of a video outside the app's folder are only in the app until saved beside it.
                                     onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
                                         ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },

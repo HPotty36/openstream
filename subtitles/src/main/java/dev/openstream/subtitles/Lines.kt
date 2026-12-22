@@ -27,7 +27,7 @@ fun splitLines(
 ): List<JaLine> {
     val kept = settled(withMarks(tokens.filter { it.text.isNotBlank() }), pauseSec, minChars)
     val left = IntArray(kept.size + 1)
-    for (i in kept.indices.reversed()) left[i] = left[i + 1] + kept[i].text.length
+    for (i in kept.indices.reversed()) left[i] = left[i + 1] + letters(kept[i].text)
     val pauses = mutableListOf<MutableList<TimedToken>>()
     for ((i, token) in kept.withIndex()) {
         val line = pauses.lastOrNull()
@@ -147,7 +147,8 @@ private fun katakana(c: Char) = c in '゠'..'ヿ' || c in 'ｦ'..'ﾟ'
 
 private fun kanji(c: Char) = c in '一'..'鿿' || c in '㐀'..'䶿' || c == '々'
 
-private fun chars(tokens: List<TimedToken>) = tokens.sumOf { it.text.length }
+/** What is said in [tokens]: a mark is not a character of a line, or "はい。" would be long enough for one of its own. */
+private fun chars(tokens: List<TimedToken>) = tokens.sumOf { letters(it.text) }
 
 /**
  * A line of fewer than [minChars] characters is mostly a scrap of a word: it joins the next line when that
@@ -173,8 +174,6 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000
             out += line
             continue
         }
-        // A sound the recogniser closed with a mark ("うん。", "あっ！") is whole, and not a word: it joins nothing.
-        if (closed) continue
         val next = lines.getOrNull(i + 1)
         when {
             next != null && next.startMs - line.endMs <= joinGapMs && next.endMs - line.startMs <= maxMs -> carried = line
@@ -186,9 +185,7 @@ fun dropFragments(lines: List<JaLine>, minChars: Int = 3, joinGapMs: Long = 1000
 }
 
 /** A long stretch of speech that came out as almost nothing: what was said there is likely missing. */
-fun isMissed(durationSec: Double, text: String): Boolean = durationSec > 5.0 && chars(text) <= 3
-
-private fun chars(text: String) = text.count { !it.isWhitespace() }
+fun isMissed(durationSec: Double, text: String): Boolean = durationSec > 5.0 && letters(text) <= 3
 
 /** The characters of [text] that are said: not spaces, not marks. */
 internal fun letters(text: String) = text.count { !it.isWhitespace() && it !in MARKS }

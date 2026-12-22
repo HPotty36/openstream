@@ -31,9 +31,20 @@ class MarksTest {
         val lines = listOf(
             JaLine(0, 1000, "三振！"),
             JaLine(5000, 6000, "うん。"),
-            JaLine(6300, 8000, "さあここは空振り。"),
+            JaLine(8000, 9700, "さあここは空振り。"),
         )
         assertEquals(listOf("三振！", "さあここは空振り。"), dropFragments(lines).map { it.text })
+    }
+
+    // 0.8.0 dropped every bare sound closed with a mark, and with it the "はい。" that answers a question.
+    @Test fun aShortAnswerJoinsTheLineRightAfterIt() {
+        val lines = listOf(JaLine(0, 600, "はい。"), JaLine(900, 2500, "そうですね"))
+        assertEquals(listOf(JaLine(0, 2500, "はい。そうですね")), dropFragments(lines))
+    }
+
+    @Test fun aMarkDoesNotMakeAShortAnswerLongEnoughForALineOfItsOwn() {
+        val tokens = toks("感謝しています", 0.0, 0.1) + toks("はい", 2.0, 0.1) + TimedToken("。", 2.9) + toks("本当にうれしいです", 3.0, 0.1)
+        assertEquals(listOf("感謝しています", "はい。本当にうれしいです"), splitLines(tokens, endSec = 4.5).map { it.text })
     }
 
     @Test fun aMarkDoesNotMakeAScrapOverNoiseLongEnoughToKeep() = runBlocking {
