@@ -7,6 +7,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -50,6 +51,7 @@ class Updater(
     private val releaseUrl: String = RELEASE_URL,
     private val http: OkHttpClient = OkHttpClient(),
 ) {
+    private val turn = Mutex()
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
 
@@ -59,20 +61,27 @@ class Updater(
         }
 
     /** Asks GitHub for the latest release. A silent check leaves no trace when it fails. */
-    suspend fun check(silent: Boolean = false) {
-        if (!enabled || busy) return
-        val before = _state.value
-        _state.value = UpdateState.Checking
-        _state.value = try {
-            val release = withContext(Dispatchers.IO) { fetchRelease() }
-            if (release != null && isNewer(release.version, installedVersion)) UpdateState.Available(release)
-            else UpdateState.UpToDate
-        } catch (e: CancellationException) {
-            _state.value = before
-            throw e
-        } catch (e: Exception) {
-            // A silent check that fails must not hide an update an earlier check already found.
-            if (silent) before else UpdateState.Failed(null)
+    suspend fun check(silent: Boolean = false): Boolean {
+        if (!enabled || !turn.tryLock()) return false
+        try {
+            if (busy) return false
+            val before = _state.value
+            _state.value = UpdateState.Checking
+            return try {
+                val release = withContext(Dispatchers.IO) { fetchRelease() }
+                _state.value = if (release != null && isNewer(release.version, installedVersion)) UpdateState.Available(release)
+                else UpdateState.UpToDate
+                true
+            } catch (e: CancellationException) {
+                _state.value = before
+                throw e
+            } catch (e: Exception) {
+                // A silent check that fails must not hide an update an earlier check already found.
+                _state.value = if (silent) before else UpdateState.Failed(null)
+                false
+            }
+        } finally {
+            turn.unlock()
         }
     }
 
@@ -81,28 +90,31 @@ class Updater(
         if (!enabled || busy) return
         val last = lastCheck()
         if (last in 1..now && now - last < DAY_MS) return
-        saveLastCheck(now)
-        check(silent = true)
+        if (check(silent = true)) saveLastCheck(now)
     }
 
     /** Downloads the release that was found, verifies it and passes it to the installer. */
     suspend fun downloadAndInstall() {
-        if (!enabled) return
-        val release = when (val s = _state.value) {
-            is UpdateState.Available -> s.release
-            is UpdateState.Failed -> s.release ?: return
-            else -> return
-        }
-        _state.value = UpdateState.Downloading(release, 0f)
+        if (!enabled || !turn.tryLock()) return
         try {
-            val apk = withContext(Dispatchers.IO) { download(release) }
-            _state.value = UpdateState.Installing(release)
-            install(apk)
-        } catch (e: CancellationException) {
-            _state.value = UpdateState.Available(release)
-            throw e
-        } catch (e: Exception) {
-            _state.value = UpdateState.Failed(release)
+            val release = when (val s = _state.value) {
+                is UpdateState.Available -> s.release
+                is UpdateState.Failed -> s.release ?: return
+                else -> return
+            }
+            _state.value = UpdateState.Downloading(release, 0f)
+            try {
+                val apk = withContext(Dispatchers.IO) { download(release) }
+                _state.value = UpdateState.Installing(release)
+                install(apk)
+            } catch (e: CancellationException) {
+                _state.value = UpdateState.Available(release)
+                throw e
+            } catch (e: Exception) {
+                _state.value = UpdateState.Failed(release)
+            }
+        } finally {
+            turn.unlock()
         }
     }
 
@@ -118,7 +130,7 @@ class Updater(
         val request = Request.Builder().url(releaseUrl).header("Accept", "application/vnd.github+json").build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            return parseRelease(response.body?.string().orEmpty())
+            return parseRelease(response.body.string())
         }
     }
 
@@ -134,15 +146,18 @@ class Updater(
                 apk.delete()
                 http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                    val source = response.body?.byteStream() ?: throw IOException("empty response")
+                    val source = response.body.byteStream()
                     part.outputStream().use { out ->
                         val buffer = ByteArray(64 * 1024)
                         var total = 0L
                         while (true) {
                             val read = source.read(buffer)
                             if (read < 0) break
-                            out.write(buffer, 0, read)
                             total += read
+                            if (release.apkSize > 0 && total > release.apkSize) {
+                                throw IOException("download exceeds expected release size")
+                            }
+                            out.write(buffer, 0, read)
                             if (release.apkSize > 0) {
                                 val fraction = (total.toFloat() / release.apkSize).coerceIn(0f, 1f)
                                 _state.value = UpdateState.Downloading(release, fraction)

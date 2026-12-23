@@ -59,4 +59,26 @@ class TranslateLinesTest {
         assertEquals(listOf(Cue(0, 1, "가 나")), translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> listOf("가", "나") }))
         assertTrue(translateLines(listOf(JaLine(0, 1, "あ")), { _, _ -> emptyList() }).isEmpty())
     }
+
+    @Test fun kanjiOnlyUntranslatedReplyIsRejected() = runBlocking {
+        val ja = listOf(JaLine(0, 1000, "高橋遥人"))
+        assertTrue(translateLines(ja, { _, _ -> listOf("高橋遥人") }).isEmpty())
+    }
+
+    @Test fun singleBadLineInBatchRetriesOnlyThatLine() = runBlocking {
+        val ja = listOf(
+            JaLine(0, 1000, "一"),
+            JaLine(1000, 2000, "二"),
+            JaLine(2000, 3000, "三"),
+            JaLine(3000, 4000, "四"),
+        )
+        val calls = mutableListOf<List<String>>()
+        val cues = translateLines(ja, { l, _ ->
+            calls += l
+            if (calls.size == 1) listOf("하나", "ジャパニーズ", "셋", "넷")
+            else l.map { "둘" }
+        })
+        assertEquals(listOf("하나", "둘", "셋", "넷"), cues.map { it.text })
+        assertEquals(listOf(listOf("一", "二", "三", "四"), listOf("二")), calls)
+    }
 }

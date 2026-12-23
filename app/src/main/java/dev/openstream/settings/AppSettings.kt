@@ -83,6 +83,7 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
         _subtitlesChargingOnly.value = on
     }
 
+    @Volatile
     private var apiKey: String? = prefs.getString("api_key_enc", null)?.let { runCatching { secrets.decrypt(it) }.getOrNull() }
     private val _apiKeyHint = MutableStateFlow(hint())
 
@@ -91,12 +92,15 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
 
     private fun hint() = apiKey?.takeLast(4)
 
-    fun setApiKey(key: String?) {
-        apiKey = key?.trim()?.takeIf { it.isNotEmpty() }
+    fun setApiKey(key: String?): Boolean {
+        val clean = key?.trim()?.takeIf { it.isNotEmpty() }
+        val encrypted = if (clean == null) null else runCatching { secrets.encrypt(clean) }.getOrNull() ?: return false
         prefs.edit().apply {
-            if (apiKey == null) remove("api_key_enc") else putString("api_key_enc", secrets.encrypt(apiKey!!))
+            if (encrypted == null) remove("api_key_enc") else putString("api_key_enc", encrypted)
         }.apply()
+        apiKey = clean
         _apiKeyHint.value = hint()
+        return true
     }
 
     fun apiKeyBlocking(): String? = apiKey

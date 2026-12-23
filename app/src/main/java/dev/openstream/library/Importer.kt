@@ -52,11 +52,11 @@ private fun newPipeDatabase(context: Context, bytes: ByteArray): List<Channel> {
 @Composable
 fun rememberImporter(library: Library, onImported: () -> Unit): Importer {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val app = context.applicationContext as dev.openstream.App
     lateinit var importer: Importer
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        app.scope.launch {
             importer.busy = true
             importer.failed = false
             importer.message = try {
@@ -67,7 +67,7 @@ fun rememberImporter(library: Library, onImported: () -> Unit): Importer {
                 val added = library.subscribe(imported.subscriptions)
                 // Oldest first, so the newest entry of the backup ends up on top again.
                 if (imported.later.isNotEmpty()) library.put(ItemList.LATER, imported.later.reversed())
-                if (imported.history.isNotEmpty()) library.put(ItemList.HISTORY, imported.history.reversed())
+                if (imported.history.isNotEmpty()) library.put(ItemList.HISTORY, imported.history.reversed(), preservePosition = true)
                 // Oldest saved first here too, so the order of the library comes back as it was.
                 imported.playlists.reversed().forEach { (playlist, progress) ->
                     library.savePlaylist(playlist, saved = true)
@@ -81,14 +81,17 @@ fun rememberImporter(library: Library, onImported: () -> Unit): Importer {
                     added == 0 -> "새 채널이 없습니다. ${already}개 모두 이미 구독 중입니다."
                     else -> "채널 ${added}개를 구독했습니다. ${already}개는 이미 구독 중이었습니다."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: ImportException) {
                 importer.failed = true
                 e.message
             } catch (e: Exception) {
                 importer.failed = true
                 "파일을 읽지 못했습니다."
+            } finally {
+                importer.busy = false
             }
-            importer.busy = false
         }
     }
     importer = remember { Importer { launcher.launch(arrayOf("*/*")) } }

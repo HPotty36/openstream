@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -55,13 +56,25 @@ private const val KEPT = 300
 private const val ROUND_MS = 3_000L
 private const val ROUND_SIZE = 20
 
+data class ChatEntry(val seq: Long, val message: ChatMessage)
+
 /** A live broadcast's chat as it comes in, with its translations; one per broadcast, whichever layout shows it. */
 class ChatState {
-    val messages = mutableStateListOf<ChatMessage>()
+    private var nextSeq = 0L
+    val entries = mutableStateListOf<ChatEntry>()
     var status by mutableStateOf<String?>("새 채팅을 기다리는 중입니다.")
     var translating by mutableStateOf(false)
     var translateError by mutableStateOf<String?>(null)
     val translations = mutableStateMapOf<String, String>()
+
+    fun append(message: ChatMessage) {
+        if (entries.size >= KEPT) {
+            entries.removeRange(0, KEPT / 5)
+            val keptWords = entries.mapTo(HashSet(entries.size)) { it.message.words }
+            translations.keys.retainAll(keptWords)
+        }
+        entries.add(ChatEntry(nextSeq++, message))
+    }
 }
 
 /**
@@ -75,8 +88,7 @@ fun rememberChatState(platform: StreamingPlatform, item: StreamItem, translator:
         try {
             platform.liveChat(item.id).collect { message ->
                 state.status = null
-                if (state.messages.size >= KEPT) state.messages.removeRange(0, KEPT / 5)
-                state.messages.add(message)
+                state.append(message)
             }
             state.status = "채팅이 끝났습니다."
         } catch (e: CancellationException) {
@@ -90,7 +102,7 @@ fun rememberChatState(platform: StreamingPlatform, item: StreamItem, translator:
         state.translateError = null
         while (true) {
             // Words only: emote names are not language, and a message of emotes has nothing to translate.
-            val batch = state.messages.takeLast(ROUND_SIZE * 2).map { it.words }.distinct()
+            val batch = state.entries.takeLast(ROUND_SIZE * 2).map { it.message.words }.distinct()
                 .filter { needsTranslation(it) && it !in state.translations }.takeLast(ROUND_SIZE)
             if (batch.isNotEmpty()) {
                 try {
@@ -122,16 +134,16 @@ fun Chat(
     onHide: (() -> Unit)? = null,
     header: @Composable () -> Unit,
 ) {
-    val messages = state.messages
+    val entries = state.entries
     val translations = state.translations
     val translating = state.translating
     val keyHint by settings.apiKeyHint.collectAsState()
 
     val list = rememberLazyListState()
-    LaunchedEffect(messages.size, translations.size) {
+    LaunchedEffect(entries.size, translations.size) {
         val lastSeen = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         // Two rows sit above the messages: the header and the title.
-        if (messages.isNotEmpty() && lastSeen >= list.layoutInfo.totalItemsCount - 3) list.scrollToItem(messages.size + 1)
+        if (entries.isNotEmpty() && lastSeen >= list.layoutInfo.totalItemsCount - 3) list.scrollToItem(entries.size + 1)
     }
     LazyColumn(modifier, state = list) {
         item { header() }
@@ -152,7 +164,8 @@ fun Chat(
                 )
             }
         }
-        items(messages) { message ->
+        items(entries, key = { it.seq }) { entry ->
+            val message = entry.message
             val author = MaterialTheme.colorScheme.onSurfaceVariant
             Column(Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
                 ChatLine(message, author)
@@ -195,10 +208,10 @@ private fun ChatGif(url: String) {
             contentScale = ContentScale.Fit,
             onSuccess = { loaded ->
                 val image = loaded.result.image
-                if (image.width > 0 && image.height > 0) ratio = image.width.toFloat() / image.height
+                if (image.width > 0 && image.height > 0) ratio = (image.width.toFloat() / image.height).coerceIn(0.25f, 3f)
             },
             onError = { failed = true },
-            modifier = Modifier.padding(top = 4.dp).height(112.dp).aspectRatio(ratio ?: 1f)
+            modifier = Modifier.padding(top = 4.dp).widthIn(max = 200.dp).height(112.dp).aspectRatio(ratio ?: 1f)
                 .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )

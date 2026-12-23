@@ -194,45 +194,48 @@ class OfflineRecognizer(
     assetManager: AssetManager? = null,
     val config: OfflineRecognizerConfig,
 ) {
-    private var ptr: Long
+    private val ptr: java.util.concurrent.atomic.AtomicLong
 
     init {
-        ptr = if (assetManager != null) {
+        val created = if (assetManager != null) {
             newFromAsset(assetManager, config)
         } else {
             newFromFile(config)
         }
-        require(ptr != 0L) {
+        require(created != 0L) {
             "Invalid OfflineRecognizerConfig: failed to create native OfflineRecognizer"
         }
+        ptr = java.util.concurrent.atomic.AtomicLong(created)
     }
+
+    private fun requirePtr(): Long = ptr.get().also { check(it != 0L) { "OfflineRecognizer has been released" } }
 
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
-            ptr = 0
-        }
+        release()
     }
 
-    fun release() = finalize()
+    fun release() {
+        val p = ptr.getAndSet(0L)
+        if (p != 0L) delete(p)
+    }
 
     fun createStream(): OfflineStream {
-        val p = createStream(ptr)
+        val p = createStream(requirePtr())
         return OfflineStream(p)
     }
 
     fun createStream(hotwords: String): OfflineStream {
-        val p = createStreamWithHotwords(ptr, hotwords)
+        val p = createStreamWithHotwords(requirePtr(), hotwords)
         return OfflineStream(p)
     }
 
     fun getResult(stream: OfflineStream): OfflineRecognizerResult {
-        return getResult(stream.ptr)
+        return getResult(stream.requirePtr())
     }
 
-    fun decode(stream: OfflineStream) = decode(ptr, stream.ptr)
+    fun decode(stream: OfflineStream) = decode(requirePtr(), stream.requirePtr())
 
-    fun setConfig(config: OfflineRecognizerConfig) = setConfig(ptr, config)
+    fun setConfig(config: OfflineRecognizerConfig) = setConfig(requirePtr(), config)
 
     private external fun delete(ptr: Long)
 

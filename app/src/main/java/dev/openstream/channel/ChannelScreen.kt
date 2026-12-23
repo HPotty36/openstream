@@ -17,8 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import dev.openstream.ui.VideoCard
 import dev.openstream.ui.windowLayout
 import androidx.compose.material.icons.Icons
@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import dev.openstream.library.Library
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -74,6 +75,7 @@ fun ChannelScreen(
     platform: StreamingPlatform,
     channel: Channel,
     library: Library,
+    appScope: CoroutineScope,
     onSubscribed: (Channel) -> Unit,
     onBack: () -> Unit,
     onItem: (StreamItem) -> Unit,
@@ -83,13 +85,13 @@ fun ChannelScreen(
 ) {
     val scope = rememberCoroutineScope()
     val TABS = remember(platform) { ALL_TABS.filter { it.first in platform.channelTabs } }
-    val lists = remember(channel.id) {
+    val lists = remember(channel.id, TABS) {
         TABS.associate { (tab, _) -> tab to Paged(scope) { platform.channelItems(channel.id, tab, it) } }
     }
     val playlists = remember(channel.id) { Paged(scope) { platform.channelPlaylists(channel.id, it) } }
-    var selected by remember { mutableStateOf(ChannelTab.VIDEOS) }
+    var selected by remember(channel.id, TABS) { mutableStateOf(TABS.firstOrNull()?.first ?: ChannelTab.VIDEOS) }
     // The playlists tab comes last, where the platform has playlists; it is not one of the video lists.
-    var showPlaylists by remember { mutableStateOf(false) }
+    var showPlaylists by remember(channel.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -110,8 +112,8 @@ fun ChannelScreen(
             val changes by library.changes.collectAsState()
             val subscribed by produceState<Boolean?>(null, changes, channel.id) { value = library.isSubscribed(channel) }
             when (subscribed) {
-                true -> OutlinedButton(onClick = { scope.launch { library.unsubscribe(channel) } }) { Text("구독 중") }
-                false -> Button(onClick = { scope.launch { library.subscribe(listOf(channel)); onSubscribed(channel) } }) { Text("구독") }
+                true -> OutlinedButton(onClick = { appScope.launch { library.unsubscribe(channel) } }) { Text("구독 중") }
+                false -> Button(onClick = { appScope.launch { library.subscribe(listOf(channel)); onSubscribed(channel) } }) { Text("구독") }
                 null -> {}
             }
         }
@@ -128,7 +130,8 @@ fun ChannelScreen(
                     .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
             )
         }
-        PrimaryTabRow(selectedTabIndex = if (showPlaylists) TABS.size else TABS.indexOfFirst { it.first == selected }) {
+        val selectedIndex = if (showPlaylists) TABS.size else TABS.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+        if (TABS.isNotEmpty() || platform.hasPlaylists) PrimaryTabRow(selectedTabIndex = selectedIndex) {
             TABS.forEach { (tab, label) ->
                 Tab(
                     selected = !showPlaylists && selected == tab,
@@ -150,25 +153,33 @@ fun ChannelScreen(
         if (showPlaylists) {
             if (windowLayout().tablet) {
                 LazyVerticalGrid(GridCells.Adaptive(260.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-                    gridItems(playlists.items) { playlist -> PlaylistCard(playlist, onClick = { onPlaylist(playlist) }) }
+                    gridItemsIndexed(playlists.items, key = { i, playlist -> "${playlist.id}#$i" }) { _, playlist ->
+                        PlaylistCard(playlist, onClick = { onPlaylist(playlist) })
+                    }
                     item(span = { GridItemSpan(maxLineSpan) }) { PagedFooter(playlists, empty = "재생목록이 없습니다.") }
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(playlists.items) { playlist -> PlaylistRow(playlist, note = null, onClick = { onPlaylist(playlist) }) }
+                    itemsIndexed(playlists.items, key = { i, playlist -> "${playlist.id}#$i" }) { _, playlist ->
+                        PlaylistRow(playlist, note = null, onClick = { onPlaylist(playlist) })
+                    }
                     item { PagedFooter(playlists, empty = "재생목록이 없습니다.") }
                 }
             }
         } else {
-            val list = lists.getValue(selected)
+            val list = lists[selected] ?: lists.values.firstOrNull() ?: return@Column
             if (windowLayout().tablet) {
                 LazyVerticalGrid(GridCells.Adaptive(260.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
-                    gridItems(list.items) { item -> VideoCard(item, onClick = { onItem(item) }, showChannel = false) }
+                    gridItemsIndexed(list.items, key = { i, item -> "${item.id}#$i" }) { _, item ->
+                        VideoCard(item, onClick = { onItem(item) }, showChannel = false)
+                    }
                     item(span = { GridItemSpan(maxLineSpan) }) { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(list.items) { item -> VideoRow(item, onClick = { onItem(item) }, showChannel = false) }
+                    itemsIndexed(list.items, key = { i, item -> "${item.id}#$i" }) { _, item ->
+                        VideoRow(item, onClick = { onItem(item) }, showChannel = false)
+                    }
                     item { PagedFooter(list, empty = "올라온 영상이 없습니다.") }
                 }
             }

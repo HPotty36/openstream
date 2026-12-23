@@ -113,4 +113,25 @@ class PipelineTest {
         assertEquals(1, opened)
         assertEquals(Stage.DONE, store.get("v")!!.stage)
     }
+
+    @Test fun removedJobIsNotResurrectedWhenExistingOnlyIsTrue() = runBlocking {
+        val j = job("v")
+        store.put(j)
+        pipeline(extract = { u, out, pr ->
+            store.remove(u)
+            twoSeconds(u, out, pr)
+        }).run(j, existingOnly = true)
+        assertNull(store.get("v"))
+        assertFalse(store.dir("v").exists())
+    }
+
+    @Test fun corruptedTranscriptRecoversByReTranscribing() = runBlocking {
+        val j = job("v")
+        store.put(j)
+        val transcript = File(store.dir("v").apply { mkdirs() }, "transcript.json")
+        transcript.writeText("{corrupted")
+        pipeline().run(j)
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
+    }
 }

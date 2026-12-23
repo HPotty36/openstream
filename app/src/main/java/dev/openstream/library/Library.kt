@@ -14,6 +14,7 @@ import dev.openstream.subtitles.GlossaryEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 /** The three lists of videos the app keeps. */
@@ -78,6 +79,18 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
         db.insertWithOnConflict("glossary", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    /** Atomically replaces [oldJa] with [entry] inside a single transaction. */
+    suspend fun replaceGlossary(oldJa: String?, entry: GlossaryEntry) = write { db ->
+        if (oldJa != null && oldJa != entry.ja) db.delete("glossary", "ja=?", arrayOf(oldJa))
+        val values = ContentValues().apply {
+            put("ja", entry.ja)
+            put("ko", entry.ko)
+            put("note", entry.note)
+            put("updated_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict("glossary", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
     suspend fun removeGlossary(ja: String) = write { db -> db.delete("glossary", "ja=?", arrayOf(ja)) }
 
     /**
@@ -105,7 +118,7 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
         } finally {
             db.endTransaction()
         }
-    }.also { _changes.value++ }
+    }.also { _changes.update { it + 1 } }
 
     suspend fun subscriptions(): List<Channel> = read { db ->
         db.rawQuery("SELECT platform, channel_id, name, avatar FROM subscriptions ORDER BY name COLLATE NOCASE", null).use { c ->
@@ -147,10 +160,17 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
         db.delete("items", "list='feed' AND platform=? AND channel_id=?", key)
     }
 
-    /** Adds or replaces [items] in [list]. In the feed an item keeps the place its publication time gives it. */
-    suspend fun put(list: ItemList, items: List<StreamItem>, positionMs: Long = 0) = write { db ->
+    private fun putItems(db: SQLiteDatabase, list: ItemList, items: List<StreamItem>, positionMs: Long, preservePosition: Boolean) {
         val now = System.currentTimeMillis()
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
+            val effectivePos = if (preservePosition) {
+                db.rawQuery(
+                    "SELECT position_ms FROM items WHERE list=? AND platform=? AND item_id=?",
+                    arrayOf(list.id, item.platform.id, item.id),
+                ).use { if (it.moveToFirst()) it.getLong(0) else positionMs }
+            } else {
+                positionMs
+            }
             val values = ContentValues().apply {
                 put("list", list.id)
                 put("platform", item.platform.id)
@@ -164,11 +184,16 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
                 put("duration", item.durationSeconds)
                 put("published_at", item.publishedAt)
                 put("published_text", item.publishedText)
-                put("position_ms", positionMs)
-                put("sort_at", if (list == ItemList.FEED) item.publishedAt ?: now else now)
+                put("position_ms", effectivePos)
+                put("sort_at", if (list == ItemList.FEED) item.publishedAt ?: now else now + index)
             }
             db.insertWithOnConflict("items", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         }
+    }
+
+    /** Adds or replaces [items] in [list]. In the feed an item keeps the place its publication time gives it. */
+    suspend fun put(list: ItemList, items: List<StreamItem>, positionMs: Long = 0, preservePosition: Boolean = false) = write { db ->
+        putItems(db, list, items, positionMs, preservePosition)
     }
 
     suspend fun remove(list: ItemList, item: StreamItem) = write { db ->
@@ -182,10 +207,10 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
         }
     }
 
-    /** Replaces what the feed knows about live broadcasts, so one that has ended does not stay listed. */
-    suspend fun refreshFeed(items: List<StreamItem>) {
-        write { db -> db.delete("items", "list='feed' AND kind='LIVE'", null) }
-        put(ItemList.FEED, items)
+    /** Replaces what the feed knows about live broadcasts atomically in one transaction. */
+    suspend fun refreshFeed(items: List<StreamItem>) = write { db ->
+        db.delete("items", "list='feed' AND kind='LIVE'", null)
+        putItems(db, ItemList.FEED, items, positionMs = 0, preservePosition = false)
     }
 
     suspend fun clear(list: ItemList) = write { db -> db.delete("items", "list=?", arrayOf(list.id)) }
@@ -203,10 +228,17 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
 
     /** Where each of [items] was left, by item id; ones never watched are missing. */
     suspend fun positions(items: List<StreamItem>): Map<String, Long> = read { db ->
-        val platform = items.firstOrNull()?.platform ?: return@read emptyMap()
-        val wanted = items.map { it.id }.toSet()
-        db.rawQuery("SELECT item_id, position_ms FROM items WHERE list='history' AND platform=?", arrayOf(platform.id)).use { c ->
-            buildMap { while (c.moveToNext()) if (c.getString(0) in wanted) put(c.getString(0), c.getLong(1)) }
+        if (items.isEmpty()) return@read emptyMap()
+        buildMap {
+            items.groupBy { it.platform }.forEach { (platform, group) ->
+                group.map { it.id }.distinct().chunked(200).forEach { ids ->
+                    val placeholders = ids.joinToString(",") { "?" }
+                    val args = arrayOf(platform.id) + ids.toTypedArray()
+                    db.rawQuery("SELECT item_id, position_ms FROM items WHERE list='history' AND platform=? AND item_id IN ($placeholders)", args).use { c ->
+                        while (c.moveToNext()) put(c.getString(0), c.getLong(1))
+                    }
+                }
+            }
         }
     }
 
@@ -287,13 +319,21 @@ class Library(context: Context, name: String? = "library.db") : SQLiteOpenHelper
     }
 
     /** Newest first. [shorts]: null for everything, otherwise only shorts or only the rest. */
-    suspend fun items(list: ItemList, shorts: Boolean? = null, limit: Int = 400): List<StreamItem> = read { db ->
+    suspend fun items(list: ItemList, shorts: Boolean? = null, limit: Int? = 400): List<StreamItem> = read { db ->
         val kind = when (shorts) {
             null -> ""
             true -> " AND kind='SHORT'"
             false -> " AND kind<>'SHORT'"
         }
-        db.rawQuery("SELECT * FROM items WHERE list=?$kind ORDER BY sort_at DESC LIMIT $limit", arrayOf(list.id)).use { c ->
+        val cap = if (limit != null) " LIMIT $limit" else ""
+        db.rawQuery("SELECT * FROM items WHERE list=?$kind ORDER BY sort_at DESC$cap", arrayOf(list.id)).use { c ->
+            buildList { while (c.moveToNext()) add(item(c)) }
+        }
+    }
+
+    /** All live broadcasts currently in the feed, regardless of the regular feed row cap. */
+    suspend fun liveFeedItems(): List<StreamItem> = read { db ->
+        db.rawQuery("SELECT * FROM items WHERE list='feed' AND kind='LIVE' ORDER BY sort_at DESC", null).use { c ->
             buildList { while (c.moveToNext()) add(item(c)) }
         }
     }

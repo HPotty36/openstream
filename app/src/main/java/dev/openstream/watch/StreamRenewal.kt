@@ -24,7 +24,14 @@ class StreamRenewal(private val fetch: () -> List<String>, private val now: () -
         while (looks.isNotEmpty() && now() - looks.first() >= LOOK_WINDOW_MS) looks.removeFirst()
         if (looks.size >= LOOKS) return null
         looks.addLast(now())
-        val found = runCatching(fetch).getOrNull() ?: return null
+        val found = try {
+            fetch()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
         found.forEach { address -> key(address)?.let { latest[it] = address } }
         return latest[key]?.takeIf { it != url }
     }
@@ -48,9 +55,15 @@ class StreamRenewal(private val fetch: () -> List<String>, private val now: () -
     }
 
     private fun key(url: String): String? {
-        fun param(name: String) = Regex("[?&]$name=([^&]*)").find(url)?.groupValues?.get(1)
-        val itag = param("itag") ?: return null
-        val clen = param("clen") ?: return null
-        return "$itag/$clen/${param("xtags").orEmpty()}"
+        val itag = ITAG.find(url)?.groupValues?.get(1) ?: return null
+        val clen = CLEN.find(url)?.groupValues?.get(1) ?: return null
+        val xtags = XTAGS.find(url)?.groupValues?.get(1).orEmpty()
+        return "$itag/$clen/$xtags"
+    }
+
+    private companion object {
+        val ITAG = Regex("[?&]itag=([^&]*)")
+        val CLEN = Regex("[?&]clen=([^&]*)")
+        val XTAGS = Regex("[?&]xtags=([^&]*)")
     }
 }

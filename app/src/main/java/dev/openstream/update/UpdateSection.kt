@@ -67,7 +67,19 @@ fun UpdateSection(updater: Updater, installedVersion: String, scope: CoroutineSc
                     onClick = { scope.launch { if (st.release != null) updater.downloadAndInstall() else updater.check() } },
                     modifier = width,
                 ) { Text("다시 시도") }
-                is UpdateState.Downloading, is UpdateState.Installing -> {}
+                is UpdateState.Downloading -> {}
+                is UpdateState.Installing -> {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    OutlinedButton(
+                        onClick = {
+                            if (!UpdateReceiver.openPending(context)) {
+                                updater.installFailed(cancelled = true)
+                                scope.launch { updater.downloadAndInstall() }
+                            }
+                        },
+                        modifier = width,
+                    ) { Text("설치 열기") }
+                }
                 else -> OutlinedButton(
                     onClick = { scope.launch { updater.check() } },
                     enabled = st != UpdateState.Checking,

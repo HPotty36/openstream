@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.view.KeyEvent
 import androidx.compose.runtime.Composable
@@ -100,7 +102,12 @@ fun PlayerHousekeeping(
     }
     // The service starts while the app is still in front, also on the way into the small window, which may be locked later:
     // Android refuses to start one from the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { if (holdsOnWhenPaused(mode) && player.isPlaying) PlaybackService.start(context, name) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        val activePlayback = player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+        if (holdsOnWhenPaused(mode) && activePlayback) PlaybackService.start(context, name)
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { PlaybackService.stop(context) }
 
     val fullscreenKey by rememberUpdatedState(onFullscreenKey)
@@ -126,12 +133,13 @@ class PlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        active = this
         val notification = notification(this, intent?.getStringExtra(TITLE) ?: getString(R.string.app_name))
         // Always first, also for a stop: a service asked to start in the foreground has to do so before it may end.
         if (Build.VERSION.SDK_INT >= 29) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         else startForeground(ID, notification)
-        if (intent?.action == STOP || intent?.action == QUIET_STOP) {
-            if (intent.action == STOP) (application as App).playerKeys.tryEmit(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        if (stopPending || intent?.action == STOP || intent?.action == QUIET_STOP) {
+            if (intent?.action == STOP) (application as App).playerKeys.tryEmit(KeyEvent.KEYCODE_MEDIA_PAUSE)
             end()
         }
         return START_NOT_STICKY
@@ -140,8 +148,16 @@ class PlaybackService : Service() {
     // Swiping the app away from the recent apps ends the playback with it.
     override fun onTaskRemoved(rootIntent: Intent?) = end()
 
-    private fun end() {
+    override fun onDestroy() {
+        if (active === this) active = null
         running = false
+        super.onDestroy()
+    }
+
+    private fun end() {
+        if (active === this) active = null
+        running = false
+        stopPending = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -153,10 +169,12 @@ class PlaybackService : Service() {
         private const val STOP = "dev.openstream.STOP"
         private const val QUIET_STOP = "dev.openstream.QUIET_STOP"
         @Volatile private var running = false
+        @Volatile private var stopPending = false
+        @Volatile private var active: PlaybackService? = null
 
         private fun notification(context: Context, title: String): Notification {
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL) == null) {
+            if (manager.getNotificationChannel(CHANNEL) == null) {
                 manager.createNotificationChannel(NotificationChannel(CHANNEL, "백그라운드 재생", NotificationManager.IMPORTANCE_LOW))
             }
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -178,17 +196,25 @@ class PlaybackService : Service() {
         }
 
         fun start(context: Context, title: String) {
+            stopPending = false
             running = true
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, PlaybackService::class.java).putExtra(TITLE, title))
             }.onFailure { running = false }
         }
 
-        /** Ends the service without touching the player. */
+        /** Ends the service without touching the player, safely even when called from the background. */
         fun stop(context: Context) {
-            if (!running) return
-            running = false
-            runCatching { context.startService(Intent(context, PlaybackService::class.java).setAction(QUIET_STOP)) }
+            if (!running && active == null) return
+            stopPending = true
+            val service = active
+            if (service != null) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    service.end()
+                } else {
+                    Handler(Looper.getMainLooper()).post { if (stopPending) service.end() }
+                }
+            }
         }
     }
 }

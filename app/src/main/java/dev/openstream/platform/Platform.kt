@@ -12,8 +12,10 @@ enum class PlatformId(val id: String, val label: String) {
 
 /** Which platform a pasted or shared link belongs to, or null when it is none of ours. */
 fun platformOfUrl(url: String): PlatformId? {
-    val host = runCatching { URI(url.trim()).host }.getOrNull()
-        ?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
+    val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return null
     return when {
         host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> PlatformId.YOUTUBE
         host == "chzzk.naver.com" -> PlatformId.CHZZK

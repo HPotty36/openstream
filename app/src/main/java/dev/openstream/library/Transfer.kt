@@ -46,7 +46,7 @@ fun youtubeChannelId(url: String): String? = CHANNEL_ID.find(url)?.groupValues?.
 
 /** Reads a Google Takeout subscriptions.csv, a NewPipe subscriptions export or this app's own backup. */
 fun parseImport(text: String): Imported {
-    val trimmed = text.trim().removePrefix("﻿").trim()
+    val trimmed = text.trim().removePrefix("\uFEFF").trim()
     if (trimmed.isEmpty()) throw ImportException("빈 파일입니다.")
     if (!trimmed.startsWith("{")) return Imported(parseTakeoutCsv(trimmed))
     val root = try {
@@ -54,11 +54,13 @@ fun parseImport(text: String): Imported {
     } catch (e: Exception) {
         throw ImportException("읽을 수 없는 파일입니다.")
     }
-    return if (root["app"]?.jsonPrimitive?.contentOrNull == "openstream") parseBackup(root) else Imported(parseNewPipe(root))
+    return if (root.text("app") == "openstream") parseBackup(root) else Imported(parseNewPipe(root))
 }
 
 // A subscriptions file is a few hundred kilobytes; anything far larger inside a zip is something else.
 private const val ENTRY_LIMIT = 32 shl 20
+private const val TOTAL_LIMIT = 64 shl 20
+private const val MAX_ENTRIES = 256
 
 /**
  * Reads a picked file: any of the files [parseImport] knows, or a zip holding them. A Google Takeout
@@ -73,15 +75,23 @@ fun readImport(input: InputStream, readDatabase: (ByteArray) -> List<Channel>): 
     val read = stream.read(head)
     stream.reset()
     val zipped = read == 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()
-    if (!zipped) return parseImport(stream.readBytes().decodeToString())
+    if (!zipped) {
+        val bytes = stream.readUpTo(ENTRY_LIMIT) ?: throw ImportException("파일이 너무 큽니다.")
+        return parseImport(bytes.decodeToString())
+    }
 
     val found = mutableListOf<Imported>()
+    var entries = 0
+    var totalBytes = 0
     ZipInputStream(stream).use { zip ->
-        while (true) {
+        while (entries < MAX_ENTRIES && totalBytes < TOTAL_LIMIT) {
             val entry = zip.nextEntry ?: break
+            entries++
             val kind = entry.name.substringAfterLast('.', "").lowercase()
             if (entry.isDirectory || kind !in setOf("csv", "json", "db")) continue
-            val bytes = zip.readUpTo(ENTRY_LIMIT) ?: continue
+            val budget = minOf(ENTRY_LIMIT, TOTAL_LIMIT - totalBytes)
+            val bytes = zip.readUpTo(budget) ?: continue
+            totalBytes += bytes.size
             val part = runCatching {
                 if (kind == "db") Imported(readDatabase(bytes)) else parseImport(bytes.decodeToString())
             }.getOrNull() ?: continue
@@ -143,9 +153,9 @@ private fun parseNewPipe(root: JsonObject): List<Channel> {
     val list = root["subscriptions"] as? JsonArray ?: throw ImportException("구독 목록이 없는 파일입니다.")
     return list.mapNotNull { element ->
         val entry = element as? JsonObject ?: return@mapNotNull null
-        if (entry["service_id"]?.jsonPrimitive?.intOrNull != 0) return@mapNotNull null
-        val url = entry["url"]?.jsonPrimitive?.contentOrNull?.let(::youtubeChannelUrl) ?: return@mapNotNull null
-        Channel(PlatformId.YOUTUBE, url, entry["name"]?.jsonPrimitive?.contentOrNull ?: url)
+        if ((entry["service_id"] as? JsonPrimitive)?.intOrNull != 0) return@mapNotNull null
+        val url = entry.text("url")?.let(::youtubeChannelUrl) ?: return@mapNotNull null
+        Channel(PlatformId.YOUTUBE, url, entry.text("name") ?: url)
     }
 }
 

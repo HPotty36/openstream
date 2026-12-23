@@ -14,6 +14,12 @@ class VersionTest {
         assertTrue(isNewer("1.1", "1.0.5"))
     }
     @Test fun suffixIsIgnored() = assertFalse(isNewer("0.4.0-beta", "0.4.0"))
+    @Test fun stableIsNewerThanPreReleaseOfSameVersion() {
+        assertTrue(isNewer("1.2.3", "1.2.3-beta"))
+        assertFalse(isNewer("1.2.3-beta", "1.2.3"))
+        assertTrue(isNewer("1.2.3-rc1", "1.2.3-beta"))
+        assertFalse(isNewer("1.2.3-alpha", "1.2.3-beta"))
+    }
     @Test fun tagThatIsNotAVersionIsNotNewer() = assertFalse(isNewer("nightly", "0.4.0"))
     @Test fun unknownInstalledVersionIsNotUpdated() = assertFalse(isNewer("0.5.0", ""))
 }

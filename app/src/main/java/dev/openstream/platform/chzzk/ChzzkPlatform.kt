@@ -18,9 +18,10 @@ import dev.openstream.platform.Source
 import dev.openstream.platform.SourceType
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
+import dev.openstream.platform.executeCancellable
+import dev.openstream.platform.readStringBounded
 import dev.openstream.platform.youtube.USER_AGENT
 import java.io.IOException
-import java.net.URLEncoder
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -33,13 +34,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -133,35 +139,45 @@ fun chzzkChatText(msg: String, extras: String?): Pair<String, List<ChatEmote>> {
 class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
     override val id = PlatformId.CHZZK
 
-    private fun body(url: String, accept: String? = null): String {
+    private suspend fun body(url: String, accept: String? = null): String {
         val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
             .apply { if (accept != null) header("Accept", accept) }.build()
-        return client.newCall(request).execute().use { response ->
+        return client.executeCancellable(request).use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            response.body.string()
+            response.body.readStringBounded()
         }
     }
 
     /** The "content" of an API answer. */
-    private fun get(url: String): JsonObject {
-        val root = Json.parseToJsonElement(body(url)).jsonObject
+    private suspend fun get(url: String): JsonObject {
+        val root = runCatching { Json.parseToJsonElement(body(url)).jsonObject }
+            .getOrElse { throw PlatformException("치지직이 응답하지 않습니다.") }
         return root.child("content") ?: throw PlatformException(root.text("message") ?: "치지직이 응답하지 않습니다.")
     }
+
+    private fun apiUrl(vararg segments: String, query: Map<String, String> = emptyMap()): String =
+        API.toHttpUrl().newBuilder().apply {
+            segments.forEach(::addPathSegment)
+            query.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build().toString()
 
     private fun channelOf(json: JsonObject) =
         Channel(id, json.text("channelId").orEmpty(), json.text("channelName").orEmpty(), json.text("channelImageUrl"))
 
-    private fun videoItem(video: JsonObject, channel: Channel) = StreamItem(
-        platform = id,
-        id = "video:${video.long("videoNo")}",
-        kind = ItemKind.VIDEO,
-        title = video.text("videoTitle").orEmpty(),
-        channel = channel,
-        thumbnailUrl = video.text("thumbnailImageUrl"),
-        durationSeconds = video.long("duration"),
-        publishedAt = video.long("publishDateAt"),
-        ageRestricted = video.flag("adult"),
-    )
+    private fun videoItem(video: JsonObject, channel: Channel): StreamItem? {
+        val no = video.long("videoNo") ?: return null
+        return StreamItem(
+            platform = id,
+            id = "video:$no",
+            kind = ItemKind.VIDEO,
+            title = video.text("videoTitle").orEmpty(),
+            channel = channel,
+            thumbnailUrl = video.text("thumbnailImageUrl"),
+            durationSeconds = video.long("duration"),
+            publishedAt = video.long("publishDateAt"),
+            ageRestricted = video.flag("adult"),
+        )
+    }
 
     private fun liveItem(live: JsonObject, channel: Channel) = StreamItem(
         platform = id,
@@ -177,53 +193,63 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
     )
 
     override suspend fun search(query: String, page: String?): Page<SearchResult> = withContext(Dispatchers.IO) {
-        val keyword = URLEncoder.encode(query, "UTF-8")
         val offset = page?.toIntOrNull() ?: 0
         val results = mutableListOf<SearchResult>()
         if (offset == 0) {
-            get("$API/v1/search/channels?keyword=$keyword&offset=0&size=8").list("data").forEach { entry ->
-                entry.child("channel")?.let { results.add(SearchResult.OfChannel(channelOf(it))) }
+            runCatching {
+                get(apiUrl("v1", "search", "channels", query = mapOf("keyword" to query, "offset" to "0", "size" to "8")))
+                    .list("data").forEach { entry ->
+                        entry.child("channel")?.let { results.add(SearchResult.OfChannel(channelOf(it))) }
+                    }
             }
-            get("$API/v1/search/lives?keyword=$keyword&offset=0&size=8").list("data").forEach { entry ->
-                val live = entry.child("live") ?: return@forEach
-                val channel = entry.child("channel") ?: return@forEach
-                results.add(SearchResult.OfItem(liveItem(live, channelOf(channel))))
+            runCatching {
+                get(apiUrl("v1", "search", "lives", query = mapOf("keyword" to query, "offset" to "0", "size" to "8")))
+                    .list("data").forEach { entry ->
+                        val live = entry.child("live") ?: return@forEach
+                        val channel = entry.child("channel") ?: return@forEach
+                        results.add(SearchResult.OfItem(liveItem(live, channelOf(channel))))
+                    }
             }
         }
-        val videos = get("$API/v1/search/videos?keyword=$keyword&offset=$offset&size=20")
+        val videos = get(apiUrl("v1", "search", "videos", query = mapOf("keyword" to query, "offset" to "$offset", "size" to "20")))
         videos.list("data").forEach { entry ->
             val video = entry.child("video") ?: return@forEach
             val channel = entry.child("channel") ?: return@forEach
-            results.add(SearchResult.OfItem(videoItem(video, channelOf(channel))))
+            videoItem(video, channelOf(channel))?.let { results.add(SearchResult.OfItem(it)) }
         }
         val next = videos.child("page")?.child("next")?.let { (it["offset"] as? JsonPrimitive)?.intOrNull }
         Page(results, next?.toString())
     }
 
     override suspend fun channel(channelId: String): Channel = withContext(Dispatchers.IO) {
-        channelOf(get("$API/v1/channels/$channelId"))
+        channelOf(get(apiUrl("v1", "channels", channelId)))
     }
 
     override suspend fun about(channelId: String): String? = withContext(Dispatchers.IO) {
-        get("$API/v1/channels/$channelId").text("channelDescription")?.takeIf { it.isNotBlank() }
+        get(apiUrl("v1", "channels", channelId)).text("channelDescription")?.takeIf { it.isNotBlank() }
     }
 
-    private fun liveDetail(channelId: String): JsonObject = get("$API/v3/channels/$channelId/live-detail")
+    private suspend fun liveDetail(channelId: String): JsonObject = get(apiUrl("v3", "channels", channelId, "live-detail"))
 
-    private fun liveNow(channel: Channel): StreamItem? {
+    private suspend fun liveNow(channel: Channel): StreamItem? {
         val detail = runCatching { liveDetail(channel.id) }.getOrNull() ?: return null
         return if (detail.text("status") == "OPEN") liveItem(detail, channel) else null
     }
 
-    private fun videos(channel: Channel, page: Int, size: Int): Page<StreamItem> {
-        val content = get("$API/v1/channels/${channel.id}/videos?sortType=LATEST&pagingType=PAGE&page=$page&size=$size")
+    private suspend fun videos(channel: Channel, page: Int, size: Int): Page<StreamItem> {
+        val content = get(
+            apiUrl(
+                "v1", "channels", channel.id, "videos",
+                query = mapOf("sortType" to "LATEST", "pagingType" to "PAGE", "page" to "$page", "size" to "$size"),
+            ),
+        )
         val pages = (content["totalPages"] as? JsonPrimitive)?.intOrNull ?: 0
-        return Page(content.list("data").map { videoItem(it, channel) }, if (page + 1 < pages) (page + 1).toString() else null)
+        return Page(content.list("data").mapNotNull { videoItem(it, channel) }, if (page + 1 < pages) (page + 1).toString() else null)
     }
 
     override suspend fun channelItems(channelId: String, tab: ChannelTab, page: String?): Page<StreamItem> =
         withContext(Dispatchers.IO) {
-            val channel = channelOf(get("$API/v1/channels/$channelId"))
+            val channel = channelOf(get(apiUrl("v1", "channels", channelId)))
             when (tab) {
                 ChannelTab.VIDEOS -> videos(channel, page?.toIntOrNull() ?: 0, 24)
                 ChannelTab.LIVE -> Page(listOfNotNull(liveNow(channel)))
@@ -234,12 +260,17 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
     override val hasPlaylists = true
 
     override suspend fun channelPlaylists(channelId: String, page: String?): Page<Playlist> = withContext(Dispatchers.IO) {
-        val channel = channelOf(get("$API/v1/channels/$channelId"))
+        val channel = channelOf(get(apiUrl("v1", "channels", channelId)))
         val number = page?.toIntOrNull() ?: 0
-        chzzkPlaylists(get("$API/v1/channels/$channelId/playlists?page=$number&size=20"), channel, number)
+        chzzkPlaylists(
+            get(apiUrl("v1", "channels", channelId, "playlists", query = mapOf("page" to "$number", "size" to "20"))),
+            channel,
+            number,
+        )
     }
 
-    private fun playlistDetail(playlist: Playlist): JsonObject = get("$API/v1/playlists/${playlist.id.removePrefix("playlist:")}")
+    private suspend fun playlistDetail(playlist: Playlist): JsonObject =
+        get(apiUrl("v1", "playlists", playlist.id.removePrefix("playlist:")))
 
     override suspend fun playlist(playlist: Playlist): Playlist = withContext(Dispatchers.IO) {
         chzzkPlaylistOf(playlistDetail(playlist), playlist)
@@ -259,13 +290,14 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
         if (itemId.startsWith("live:")) livePlayback(itemId.removePrefix("live:")) else videoPlayback(itemId.removePrefix("video:"))
     }
 
-    private fun livePlayback(channelId: String): Playback {
+    private suspend fun livePlayback(channelId: String): Playback {
         val detail = liveDetail(channelId)
         val channel = detail.child("channel")?.let(::channelOf) ?: Channel(id, channelId, "")
         if (detail.text("status") != "OPEN") throw PlatformException("지금은 방송 중이 아닙니다.")
         val playbackJson = detail.text("livePlaybackJson")
             ?: throw PlatformException(if (detail.flag("adult")) "성인 인증이 필요한 방송이라 로그인 없이는 볼 수 없습니다." else "볼 수 없는 방송입니다.")
-        val media = Json.parseToJsonElement(playbackJson).jsonObject.list("media")
+        val media = runCatching { Json.parseToJsonElement(playbackJson).jsonObject.list("media") }
+            .getOrElse { throw PlatformException("재생 주소를 찾지 못했습니다.") }
         val hls = media.firstOrNull { it.text("mediaId") == "HLS" }?.text("path")
             ?: media.firstNotNullOfOrNull { it.text("path") }
             ?: throw PlatformException("재생 주소를 찾지 못했습니다.")
@@ -275,27 +307,35 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
     }
 
     /** The manifest of a replay: it names an HLS playlist and, for saving, whole MP4 files. */
-    private fun manifest(detail: JsonObject) = detail.text("inKey")?.let { key ->
-        val xml = body("https://apis.naver.com/neonplayer/vodplay/v2/playback/${detail.text("videoId")}?key=$key", "application/dash+xml")
+    private suspend fun manifest(detail: JsonObject): org.jsoup.nodes.Document? = detail.text("inKey")?.let { key ->
+        val videoId = detail.text("videoId")?.takeIf { it.isNotBlank() } ?: return null
+        val url = "https://apis.naver.com/neonplayer/vodplay/v2/playback".toHttpUrl().newBuilder()
+            .addPathSegment(videoId)
+            .addQueryParameter("key", key)
+            .build()
+            .toString()
+        val xml = body(url, "application/dash+xml")
         Jsoup.parse(xml, "", Parser.xmlParser())
     }
 
-    private fun videoPlayback(videoNo: String): Playback {
-        val detail = get("$API/v3/videos/$videoNo")
+    private suspend fun videoPlayback(videoNo: String): Playback {
+        val detail = get(apiUrl("v3", "videos", videoNo))
         val channel = detail.child("channel")?.let(::channelOf) ?: Channel(id, "", "")
         val manifest = manifest(detail)
             ?: throw PlatformException(if (detail.flag("adult")) "성인 인증이 필요한 영상이라 로그인 없이는 볼 수 없습니다." else "볼 수 없는 영상입니다.")
         val hls = manifest.select("AdaptationSet").firstNotNullOfOrNull { set -> set.attr("nvod:m3u").takeIf { it.isNotEmpty() } }
             ?: throw PlatformException("재생 주소를 찾지 못했습니다.")
-        val item = videoItem(detail, channel).copy(ageRestricted = false)
+        val item = videoItem(detail, channel)?.copy(ageRestricted = false)
+            ?: throw PlatformException("볼 수 없는 영상입니다.")
         return Playback(item, listOfNotNull(detail.text("videoCategoryValue")).joinToString(), listOf(Source(hls, SourceType.HLS)))
     }
 
     override suspend fun downloads(itemId: String): List<DownloadOption> = withContext(Dispatchers.IO) {
         if (!itemId.startsWith("video:")) return@withContext emptyList()
-        val manifest = manifest(get("$API/v3/videos/${itemId.removePrefix("video:")}")) ?: return@withContext emptyList()
+        val manifest = manifest(get(apiUrl("v3", "videos", itemId.removePrefix("video:")))) ?: return@withContext emptyList()
         manifest.select("AdaptationSet[mimeType=video/mp4] > Representation").mapNotNull { representation ->
-            val url = representation.selectFirst("BaseURL")?.text()?.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+            val url = representation.selectFirst("BaseURL")?.text()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?: return@mapNotNull null
             val height = representation.attr("height").toIntOrNull() ?: return@mapNotNull null
             height to DownloadOption("${height}p", videoUrl = null, audioUrl = null, fileUrl = url)
         }.sortedByDescending { it.first }.map { it.second }
@@ -309,17 +349,37 @@ class ChzzkPlatform(private val client: OkHttpClient) : StreamingPlatform {
         val (chatId, token) = withContext(Dispatchers.IO) {
             val chatId = liveDetail(itemId.removePrefix("live:")).text("chatChannelId")
                 ?: throw PlatformException("채팅이 없는 방송입니다.")
-            val token = get("https://comm-api.game.naver.com/nng_main/v1/chats/access-token?channelId=$chatId&chatType=STREAMING")
-                .text("accessToken") ?: throw PlatformException("채팅에 들어갈 수 없습니다.")
+            val tokenUrl = "https://comm-api.game.naver.com/nng_main/v1/chats/access-token".toHttpUrl().newBuilder()
+                .addQueryParameter("channelId", chatId)
+                .addQueryParameter("chatType", "STREAMING")
+                .build()
+                .toString()
+            val token = get(tokenUrl).text("accessToken") ?: throw PlatformException("채팅에 들어갈 수 없습니다.")
             chatId to token
         }
         val server = chatId.sumOf { it.code } % 9 + 1
         val request = Request.Builder().url("wss://kr-ss$server.chat.naver.com/chat").header("User-Agent", USER_AGENT).build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(
-                    """{"ver":"3","cmd":100,"svcid":"game","cid":"$chatId","tid":1,"bdy":{"uid":null,"devType":2001,"accTkn":"$token","auth":"READ","libVer":"4.9.3","osVer":"Windows/10","devName":"Mozilla Firefox/140.0","locale":"ko","timezone":"Asia/Seoul"}}""",
-                )
+                val handshake = buildJsonObject {
+                    put("ver", "3")
+                    put("cmd", 100)
+                    put("svcid", "game")
+                    put("cid", chatId)
+                    put("tid", 1)
+                    putJsonObject("bdy") {
+                        put("uid", JsonNull)
+                        put("devType", 2001)
+                        put("accTkn", token)
+                        put("auth", "READ")
+                        put("libVer", "4.9.3")
+                        put("osVer", "Windows/10")
+                        put("devName", "Mozilla Firefox/140.0")
+                        put("locale", "ko")
+                        put("timezone", "Asia/Seoul")
+                    }
+                }.toString()
+                webSocket.send(handshake)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

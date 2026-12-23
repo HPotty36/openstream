@@ -82,4 +82,25 @@ class LinksTest {
         assertEquals(1, chapterAt(chapters, 60_000))
         assertEquals(2, chapterAt(chapters, 500_000))
     }
+
+    @Test fun rejectsNonHttpSchemesAndInvalidStartTimes() {
+        assertEquals(LinkTarget.Web("ftp://www.youtube.com/watch?v=abc"), linkTarget("ftp://www.youtube.com/watch?v=abc"))
+        assertEquals(LinkTarget.Web("javascript:alert(1)"), linkTarget("javascript:alert(1)"))
+        assertEquals(
+            LinkTarget.Video(PlatformId.YOUTUBE, "https://www.youtube.com/watch?v=abc", null),
+            linkTarget("https://www.youtube.com/watch?v=abc&start=-10"),
+        )
+        assertEquals(
+            LinkTarget.Video(PlatformId.YOUTUBE, "https://www.youtube.com/watch?v=abc", null),
+            linkTarget("https://www.youtube.com/watch?v=abc&t=99999999999999999999s"),
+        )
+    }
+
+    @Test fun chaptersIgnoreTimestampsInsideUrls() {
+        val description = "0:00 Intro\nhttps://example.com/video/1:23\n2:00 Middle\n4:00 End"
+        assertEquals(
+            listOf(Chapter(0, "Intro"), Chapter(120_000, "Middle"), Chapter(240_000, "End")),
+            chaptersFrom(description, 300_000),
+        )
+    }
 }

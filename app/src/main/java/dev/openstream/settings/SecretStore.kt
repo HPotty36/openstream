@@ -17,9 +17,14 @@ private const val TAG_BITS = 128
 /** Encrypts small secrets with an AES-256-GCM key that never leaves the Android Keystore. */
 class SecretStore(private val alias: String = "openstream_main") {
 
-    private fun key(): SecretKey {
+    @Synchronized
+    private fun key(recreateOnFailure: Boolean = false): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        val existing = runCatching { store.getKey(alias, null) as? SecretKey }.getOrNull()
+        if (existing != null) return existing
+        if (recreateOnFailure && store.containsAlias(alias)) {
+            runCatching { store.deleteEntry(alias) }
+        }
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -30,7 +35,7 @@ class SecretStore(private val alias: String = "openstream_main") {
 
     /** Base64 of a fresh IV followed by the ciphertext. */
     fun encrypt(plain: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) }
+        val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key(recreateOnFailure = true)) }
         val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
     }

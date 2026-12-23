@@ -1,8 +1,10 @@
 package dev.openstream
 
+import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -12,9 +14,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.IntentCompat
+import dev.openstream.captions.EXTRA_SUBTITLE_JOB_KEY
 import dev.openstream.captions.ModelDialog
 import dev.openstream.captions.isMetered
 import dev.openstream.subtitles.Stage
+import dev.openstream.subtitles.keyOf
 import java.io.File
 import kotlinx.coroutines.channels.ReceiveChannel
 import android.util.Rational
@@ -144,9 +148,11 @@ class MainActivity : ComponentActivity() {
         }
         // From Android 12 the system itself shrinks the app into the small window when it is left,
         // if told beforehand that it may; so the permission follows the playing state.
-        lifecycleScope.launch {
-            combine(app.playing, app.settings.leaveMode) { playing, mode -> playing && mode == LeaveMode.PIP }
-                .collect { setPictureInPictureParams(pipParams(it)) }
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            lifecycleScope.launch {
+                combine(app.playing, app.settings.leaveMode) { playing, mode -> playing && mode == LeaveMode.PIP }
+                    .collect { runCatching { setPictureInPictureParams(pipParams(it)) } }
+            }
         }
     }
 
@@ -158,17 +164,30 @@ class MainActivity : ComponentActivity() {
     /** A video opened with or shared to the app, or the one a subtitles notification is about. */
     private fun open(intent: Intent?) {
         intent ?: return
-        val video = intent.getStringExtra("uri")?.let { SavedFile(Uri.parse(it), intent.getStringExtra("title").orEmpty(), 0, null, false) }
-            ?: when (intent.action) {
-                Intent.ACTION_VIEW -> intent.data
-                Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                else -> null
-            }?.let { uri ->
-                // Kept when the sending app allows it, so the video can still be read when its subtitles are made.
-                runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                savedFileOf(this, uri)
-            }
+        val app = application as App
+        val jobKey = intent.getStringExtra(EXTRA_SUBTITLE_JOB_KEY)
+        val video = jobKey?.let { key ->
+            app.subtitleJobs.jobs.value.values.firstOrNull { keyOf(it.uri) == key }
+                ?.let { SavedFile(Uri.parse(it.uri), it.title, 0, null, false) }
+        } ?: when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }?.takeUnless(::isPrivateFileUri)?.let { uri ->
+            // Kept when the sending app allows it, so the video can still be read when its subtitles are made.
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            savedFileOf(this, uri)
+        }
         if (video != null) opened.trySend(video)
+    }
+
+    private fun isPrivateFileUri(uri: Uri): Boolean {
+        if (!uri.scheme.equals("file", ignoreCase = true)) return false
+        val path = uri.path ?: return true
+        val target = runCatching { File(path).canonicalPath }.getOrNull() ?: return true
+        val roots = listOfNotNull(dataDir, filesDir, cacheDir, codeCacheDir, noBackupFilesDir)
+            .mapNotNull { runCatching { it.canonicalPath }.getOrNull() }
+        return roots.any { root -> target == root || target.startsWith("$root/") }
     }
 
     private fun pipParams(auto: Boolean): PictureInPictureParams =
@@ -183,7 +202,11 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val app = application as App
-        if (Build.VERSION.SDK_INT < 31 && app.playing.value && app.settings.leaveMode.value == LeaveMode.PIP) {
+        if (Build.VERSION.SDK_INT < 31 &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+            app.playing.value &&
+            app.settings.leaveMode.value == LeaveMode.PIP
+        ) {
             runCatching { enterPictureInPictureMode(pipParams(false)) }
         }
     }
@@ -193,6 +216,7 @@ class MainActivity : ComponentActivity() {
         (application as App).inPip.value = isInPictureInPictureMode
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val app = application as App
         val plain = !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
@@ -295,20 +319,30 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
             nav.open(Screen.Local(savedFileOf(subtitlesContext, uri)))
         }
     }
-    var savingFor by remember { mutableStateOf<dev.openstream.subtitles.SubtitleJob?>(null) }
+    var savingForUri by rememberSaveable { mutableStateOf<String?>(null) }
     val saveToFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        val job = savingFor
-        savingFor = null
-        if (tree != null && job != null) scope.launch {
+        val uriKey = savingForUri
+        savingForUri = null
+        val job = uriKey?.let { app.subtitleJobs.jobs.value[it] }
+        if (tree != null && job != null) app.scope.launch {
             val saved = app.subtitleFiles.saveToFolder(job, tree)
-            Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val video = nav.video as Screen.Watch?
     // A saved file plays over everything, and the video waits under it.
     val fileOnTop = stack.lastOrNull() is Screen.Local && !nav.expanded
+    var watchPlaying by remember { mutableStateOf(false) }
+    var localPlaying by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(video == null) { if (video == null) watchPlaying = false }
+    androidx.compose.runtime.LaunchedEffect(fileOnTop) { if (!fileOnTop) localPlaying = false }
     // The shortcut keys go to the player on screen; the bar leaves them to a search field.
-    SideEffect { app.watching = (video != null && nav.expanded) || fileOnTop }
+    SideEffect {
+        app.watching = (video != null && nav.expanded) || fileOnTop
+        app.playing.value = if (fileOnTop) localPlaying else (video != null && watchPlaying)
+    }
     val pip by app.inPip.collectAsState()
     val leaveMode by app.settings.leaveMode.collectAsState()
     // Leaving the search field focused under a video would send the shortcut keys into it.
@@ -328,7 +362,9 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     // open here; a channel is looked up first so its page has a name. Anything else goes to the browser.
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val openInBrowser: (String) -> Unit = { url ->
-        runCatching { uriHandler.openUri(if (url.startsWith("www.", ignoreCase = true)) "https://$url" else url) }
+        val normalized = if (url.startsWith("www.", ignoreCase = true)) "https://$url" else url
+        val scheme = runCatching { java.net.URI(normalized).scheme?.lowercase() }.getOrNull()
+        if (scheme == "http" || scheme == "https") runCatching { uriHandler.openUri(normalized) }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     // One channel lookup at a time, so a second tap while the first is on its way opens nothing twice.
@@ -446,16 +482,16 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                         Surface(Modifier.fillMaxSize()) {
                             when (screen) {
                                 is Screen.OfChannel -> ChannelScreen(
-                                    app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library,
+                                    app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library, app.scope,
                                     onSubscribed = app.feed::add,
-                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                     onItem = { nav.open(Screen.Watch(it)) },
                                     onLink = openLink,
                                     onPlaylist = { nav.open(Screen.OfPlaylist(it)) },
                                 )
                                 is Screen.OfPlaylist -> dev.openstream.playlist.PlaylistScreen(
                                     app.platform(screen.playlist.platform) ?: app.youtube, screen.playlist, app.library,
-                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                     onChannel = { nav.open(Screen.OfChannel(it)) },
                                     onPlay = { queue -> nav.open(Screen.Watch(queue.current, queue = queue)) },
                                 )
@@ -464,18 +500,19 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                 Screen.Subscriptions -> dev.openstream.library.SubscriptionsScreen(
                                     app.library,
                                     onChannel = { nav.open(Screen.OfChannel(it)) },
-                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                 )
                                 Screen.RefreshFailures -> dev.openstream.feed.RefreshFailuresScreen(
                                     app.feed,
                                     onChannel = { nav.open(Screen.OfChannel(it)) },
-                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                 )
                                 Screen.Glossary -> dev.openstream.captions.GlossaryScreen(
                                     app.library,
-                                    doneCount = { app.subtitleJobs.jobs.value.values.count { it.stage == dev.openstream.subtitles.Stage.DONE } },
+                                    appScope = app.scope,
+                                    doneCount = jobs.values.count { it.stage == Stage.DONE },
                                     onRetranslate = app::retranslateSubtitles,
-                                    onBack = { stack.removeAt(stack.lastIndex) },
+                                    onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                 )
                                 is Screen.Local -> LocalScreen(
                                     screen.file.uri, screen.file.title,
@@ -486,12 +523,12 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                     onRemakeSubtitles = { onRemakeSubtitles(screen.file) },
                                     // Subtitles of a video outside the app's folder are only in the app until saved beside it.
                                     onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
-                                        ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
+                                        ?.let { job -> { savingForUri = job.uri; saveToFolder.launch(null) } },
                                     active = index == stack.lastIndex && !nav.expanded,
                                     pip = pip,
                                     leaveMode = leaveMode,
                                     keys = app.playerKeys,
-                                    onPlaying = { app.playing.value = it },
+                                    onPlaying = { localPlaying = it },
                                 )
                             }
                         }
@@ -533,7 +570,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                             onClose = nav::close,
                             pip = pip,
                             keys = app.playerKeys,
-                            onPlaying = { app.playing.value = it },
+                            onPlaying = { watchPlaying = it },
                             library = app.library,
                             onProgress = { item, position ->
                                 app.scope.launch { app.library.put(ItemList.HISTORY, listOf(item), position) }

@@ -106,7 +106,8 @@ internal fun vkCatalog(response: JsonObject): Page<StreamItem> {
     val order = section.list("blocks").firstOrNull { it.text("data_type") == "catalog_videos" }
         ?.get("videos_ids").let { it as? JsonArray }.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     val items = order.mapNotNull { id -> byId[id]?.let { vkItem(it, owners) } }
-    val next = section.text("next_from")?.takeIf { it.isNotEmpty() }?.let { "${section.text("id")}|$it" }
+    val sectionId = section.text("id")?.takeIf { it.isNotEmpty() }
+    val next = if (sectionId != null) section.text("next_from")?.takeIf { it.isNotEmpty() }?.let { "$sectionId|$it" } else null
     return Page(items, next)
 }
 
@@ -166,7 +167,7 @@ internal fun vkPlaylistOf(album: JsonObject, playlist: Playlist): Playlist {
 private fun mp4s(video: JsonObject): List<Pair<Int, String>> =
     video.child("files")?.mapNotNull { (key, value) ->
         val height = MP4.matchEntire(key)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
-        (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("http") }?.let { height to it }
+        (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { height to it }
     }.orEmpty().sortedByDescending { it.first }
 
 /** HLS when VK offers it, where the quality menu reads its levels; else the MP4s, best first. */
@@ -174,7 +175,8 @@ internal fun vkPlayback(video: JsonObject, owners: Map<Long, Channel>): Playback
     val item = vkItem(video, owners) ?: throw PlatformException("삭제되었거나 볼 수 없는 영상입니다.")
     item.blocked?.let { throw PlatformException(if (it == REGION_BLOCKED) "한국에서는 볼 수 없는 영상입니다." else it) }
     val files = video.child("files")
-    val hls = files?.text("hls") ?: files?.text("hls_live")?.takeIf { item.kind == ItemKind.LIVE }
+    val hls = (files?.text("hls") ?: files?.text("hls_live")?.takeIf { item.kind == ItemKind.LIVE })
+        ?.takeIf { it.startsWith("https://", ignoreCase = true) }
     val sources = if (hls != null) {
         listOf(Source(hls, SourceType.HLS, userAgent = VK_AGENT))
     } else {

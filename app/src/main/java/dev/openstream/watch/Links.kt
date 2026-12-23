@@ -38,23 +38,35 @@ private val TWITCH_PAGES = setOf(
     "inventory", "wallet", "friends", "messages", "drops", "store", "legal", "login", "signup", "logout", "popout", "u",
 )
 
+private val YOUTUBE_TIME = Regex("(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s?)?")
+private val EMPTY_BRACKETS = Regex("[(\\[]\\s*[)\\]]")
+private const val MAX_START_SECONDS = 86_400L * 365
+
 /** "90", "90s", "1m30s", "1h2m3s" as milliseconds. */
 private fun youtubeTime(value: String): Long? {
-    val match = Regex("(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s?)?").matchEntire(value) ?: return null
     if (value.isEmpty()) return null
-    val (h, m, s) = match.destructured
-    return ((h.toLongOrNull() ?: 0) * 3600 + (m.toLongOrNull() ?: 0) * 60 + (s.toLongOrNull() ?: 0)) * 1000
+    val match = YOUTUBE_TIME.matchEntire(value) ?: return null
+    val (hStr, mStr, sStr) = match.destructured
+    val h = if (hStr.isEmpty()) 0L else hStr.toLongOrNull() ?: return null
+    val m = if (mStr.isEmpty()) 0L else mStr.toLongOrNull() ?: return null
+    val s = if (sStr.isEmpty()) 0L else sStr.toLongOrNull() ?: return null
+    if (h > MAX_START_SECONDS / 3600 || m > MAX_START_SECONDS / 60 || s > MAX_START_SECONDS) return null
+    val total = h * 3600 + m * 60 + s
+    return if (total in 0..MAX_START_SECONDS) total * 1000L else null
 }
 
 private fun query(raw: String?): Map<String, String> = raw.orEmpty().split('&').mapNotNull { pair ->
     val key = pair.substringBefore('=').takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-    key to URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+    key to runCatching { URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8") }.getOrDefault(pair.substringAfter('=', ""))
 }.toMap()
 
 /** What [raw] points at. Links to the three platforms stay in the app; the rest go to the browser. */
 fun linkTarget(raw: String): LinkTarget {
-    val url = if (raw.startsWith("www.", ignoreCase = true)) "https://$raw" else raw
+    val trimmed = raw.trim()
+    val url = if (trimmed.startsWith("www.", ignoreCase = true)) "https://$trimmed" else trimmed
     val uri = runCatching { URI(url) }.getOrNull() ?: return LinkTarget.Web(url)
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return LinkTarget.Web(url)
     val path = uri.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
     val first = path.firstOrNull()
     return when (platformOfUrl(url)) {
@@ -70,7 +82,7 @@ fun linkTarget(raw: String): LinkTarget {
                 id != null && YOUTUBE_ID.matches(id) -> LinkTarget.Video(
                     PlatformId.YOUTUBE,
                     "https://www.youtube.com/watch?v=$id",
-                    params["t"]?.let(::youtubeTime) ?: params["start"]?.toLongOrNull()?.times(1000),
+                    params["t"]?.let(::youtubeTime) ?: params["start"]?.toLongOrNull()?.takeIf { it in 0..MAX_START_SECONDS }?.times(1000L),
                 )
                 first?.startsWith("@") == true -> LinkTarget.Channel(PlatformId.YOUTUBE, "https://www.youtube.com/$first")
                 first in setOf("channel", "c", "user") && path.size >= 2 ->
@@ -84,7 +96,9 @@ fun linkTarget(raw: String): LinkTarget {
             first == "video" && path.getOrNull(1)?.all(Char::isDigit) == true -> LinkTarget.Video(
                 PlatformId.CHZZK,
                 "video:${path[1]}",
-                query(uri.rawQuery)["currentTime"]?.toDoubleOrNull()?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
+                query(uri.rawQuery)["currentTime"]?.toDoubleOrNull()
+                    ?.takeIf { it.isFinite() && it > 0.0 && it <= MAX_START_SECONDS.toDouble() }
+                    ?.let { (it * 1000.0).toLong() },
             )
             path.size == 1 && CHZZK_ID.matches(path[0]) -> LinkTarget.Channel(PlatformId.CHZZK, path[0])
             else -> LinkTarget.Web(url)
@@ -164,9 +178,9 @@ fun stampsOutsideLinks(text: String, durationMs: Long?): List<Stamp> {
  */
 fun chaptersFrom(description: String, durationMs: Long?): List<Chapter> {
     val chapters = description.lines().mapNotNull { line ->
-        val stamp = timestamps(line, durationMs).firstOrNull() ?: return@mapNotNull null
+        val stamp = stampsOutsideLinks(line, durationMs).firstOrNull() ?: return@mapNotNull null
         val title = line.removeRange(stamp.range)
-            .replace(Regex("[(\\[]\\s*[)\\]]"), "")
+            .replace(EMPTY_BRACKETS, "")
             .trimStart(' ', '-', '–', '—', ':', '|', '·', '•', '(', ')', '[', ']', '\t')
             .trimEnd(' ', '-', '–', '—', ':', '|', '·', '•', '\t')
         if (title.isEmpty()) null else Chapter(stamp.ms, title)

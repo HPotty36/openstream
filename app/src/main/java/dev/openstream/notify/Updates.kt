@@ -47,6 +47,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (!app.settings.notifyUpdates.value) return Result.success()
         val fresh = try {
             app.feed.refreshNow()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             return Result.retry()
         }
@@ -58,8 +60,10 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 /** One notification per broadcast that started; uploads one by one when few, as a count when many. */
 fun notifyUpdates(context: Context, fresh: List<StreamItem>) {
     val now = System.currentTimeMillis()
-    // A channel that was just added brings its whole backlog; only what is recent is news. Shorts are left out.
-    val items = fresh.filter { it.kind != ItemKind.SHORT && (it.publishedAt ?: 0) > now - DAY_MS }
+    // A channel that was just added brings its whole backlog; only what is recent is news. Live broadcasts often omit publishedAt.
+    val items = fresh.filter {
+        it.kind == ItemKind.LIVE || (it.kind != ItemKind.SHORT && (it.publishedAt ?: 0) > now - DAY_MS)
+    }
     if (items.isEmpty()) return
     if (Build.VERSION.SDK_INT >= 33 &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -80,7 +84,7 @@ fun notifyUpdates(context: Context, fresh: List<StreamItem>) {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        manager.notify(id, notification)
+        manager.notify(CHANNEL, id, notification)
     }
 
     val (lives, videos) = items.partition { it.kind == ItemKind.LIVE }

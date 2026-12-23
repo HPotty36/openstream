@@ -1,6 +1,8 @@
 package dev.openstream.platform.youtube
 
 import dev.openstream.platform.ChatMessage
+import dev.openstream.platform.executeCancellable
+import dev.openstream.platform.readStringBounded
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -11,6 +13,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -34,10 +37,14 @@ fun parseLiveChat(json: String): LiveChatPage {
         ?.child("continuationContents")?.child("liveChatContinuation") ?: return LiveChatPage(emptyList(), null, 0)
     val messages = chat.list("actions").mapNotNull { action ->
         val message = action.child("addChatItemAction")?.child("item")?.child("liveChatTextMessageRenderer") ?: return@mapNotNull null
-        // A message is a row of text pieces and emoji; an emoji is written as its shortcut, such as ":smile:".
+        // A message is a row of text pieces and emoji; custom emojis use their shortcut, while standard Unicode emojis use emojiId.
         val text = message.child("message")?.list("runs").orEmpty().joinToString("") { run ->
             run.text("text") ?: run.child("emoji")?.let { emoji ->
-                emoji.text("emojiId")?.takeIf { it.length <= 4 } ?: (emoji["shortcuts"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
+                val custom = (emoji["isCustomEmoji"] as? JsonPrimitive)?.booleanOrNull == true
+                val id = emoji.text("emojiId")
+                val shortcut = (emoji["shortcuts"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
+                if (!custom && id != null && id.none { it.isLetterOrDigit() }) id
+                else shortcut ?: id?.takeIf { !custom }
             }.orEmpty()
         }
         if (text.isBlank()) null
@@ -66,12 +73,12 @@ fun youtubeLiveChat(client: OkHttpClient, first: String): Flow<ChatMessage> = fl
         }.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?prettyPrint=false")
             .header("User-Agent", USER_AGENT).post(body).build()
-        val page = client.newCall(request).execute().use { response ->
+        val page = client.executeCancellable(request).use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            parseLiveChat(response.body.string())
+            parseLiveChat(response.body.readStringBounded())
         }
         page.messages.forEach { emit(it) }
         token = page.next
-        delay(page.waitMs.coerceIn(1_000, 8_000))
+        if (token != null) delay(page.waitMs.coerceIn(1_000, 8_000))
     }
 }.flowOn(Dispatchers.IO)

@@ -36,47 +36,49 @@ class Vad(
     assetManager: AssetManager? = null,
     var config: VadModelConfig,
 ) {
-    private var ptr: Long
+    private val ptr: java.util.concurrent.atomic.AtomicLong
 
     init {
-        if (assetManager != null) {
-            ptr = newFromAsset(assetManager, config)
+        val created = if (assetManager != null) {
+            newFromAsset(assetManager, config)
         } else {
-            ptr = newFromFile(config)
+            newFromFile(config)
         }
-        require(ptr != 0L) {
+        require(created != 0L) {
             "Invalid VadConfig: failed to create native Vad"
         }
+        ptr = java.util.concurrent.atomic.AtomicLong(created)
     }
+
+    private fun requirePtr(): Long = ptr.get().also { check(it != 0L) { "Vad has been released" } }
 
     protected fun finalize() {
-        if (ptr != 0L) {
-            delete(ptr)
-            ptr = 0
-        }
+        release()
     }
 
-    fun release() = finalize()
+    fun release() {
+        val p = ptr.getAndSet(0L)
+        if (p != 0L) delete(p)
+    }
 
-    fun compute(samples: FloatArray): Float = compute(ptr, samples)
+    fun compute(samples: FloatArray): Float = compute(requirePtr(), samples)
 
+    fun acceptWaveform(samples: FloatArray) = acceptWaveform(requirePtr(), samples)
 
-    fun acceptWaveform(samples: FloatArray) = acceptWaveform(ptr, samples)
-
-    fun empty(): Boolean = empty(ptr)
-    fun pop() = pop(ptr)
+    fun empty(): Boolean = empty(requirePtr())
+    fun pop() = pop(requirePtr())
 
     fun front(): SpeechSegment {
-        return front(ptr)
+        return front(requirePtr())
     }
 
-    fun clear() = clear(ptr)
+    fun clear() = clear(requirePtr())
 
-    fun isSpeechDetected(): Boolean = isSpeechDetected(ptr)
+    fun isSpeechDetected(): Boolean = isSpeechDetected(requirePtr())
 
-    fun reset() = reset(ptr)
+    fun reset() = reset(requirePtr())
 
-    fun flush() = flush(ptr)
+    fun flush() = flush(requirePtr())
 
     private external fun delete(ptr: Long)
 

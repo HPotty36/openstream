@@ -61,7 +61,9 @@ internal class VkApi(
                 lastStart = now()
                 params + mapOf("anonymous_token" to token!!, "device_id" to device, "lang" to "en", "v" to VERSION)
             }
-            val answer = Json.parseToJsonElement(post(API + method, form)).jsonObject
+            val usedToken = form["anonymous_token"]
+            val answer = runCatching { Json.parseToJsonElement(post(API + method, form)).jsonObject }
+                .getOrElse { throw PlatformException("VK가 응답하지 않습니다.") }
             val error = answer["error"] as? JsonObject
                 ?: return answer["response"] ?: throw PlatformException("VK가 응답하지 않습니다.")
             val message = (error["error_msg"] as? JsonPrimitive)?.contentOrNull ?: "VK가 요청을 거절했습니다."
@@ -72,7 +74,7 @@ internal class VkApi(
                 // The token was turned down: one more try with a new one.
                 5 -> if (refused) throw VkError(code, message) else {
                     refused = true
-                    turn.withLock { token = null }
+                    turn.withLock { if (token == usedToken) token = null }
                 }
                 else -> throw VkError(code, message)
             }
@@ -81,7 +83,8 @@ internal class VkApi(
 
     private suspend fun fetchToken() {
         val form = mapOf("client_id" to CLIENT_ID, "client_secret" to CLIENT_SECRET, "device_id" to device, "v" to VERSION)
-        val answer = Json.parseToJsonElement(post(TOKEN_URL, form)).jsonObject["response"] as? JsonObject
+        val answer = runCatching { Json.parseToJsonElement(post(TOKEN_URL, form)).jsonObject["response"] as? JsonObject }
+            .getOrNull()
         val value = (answer?.get("token") as? JsonPrimitive)?.contentOrNull ?: throw PlatformException("VK에 연결하지 못했습니다.")
         token = value
         expiresAtMs = ((answer["expired_at"] as? JsonPrimitive)?.longOrNull ?: 0L) * 1000

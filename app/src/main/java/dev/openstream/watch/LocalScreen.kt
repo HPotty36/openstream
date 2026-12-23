@@ -104,14 +104,16 @@ fun LocalScreen(
             prepare()
         }
     }
-    // Subtitles finished while the video is open are put in at once, where the video is.
+    // Subtitles added or removed while the video is open update the player at once, where the video is.
     var hasSubtitle by remember { mutableStateOf(subtitle != null) }
     LaunchedEffect(subtitle != null) {
-        if (subtitle != null && !hasSubtitle) {
+        val nowHas = subtitle != null
+        if (nowHas != hasSubtitle) {
+            failed = false
             player.setMediaItem(localItem(uri, subtitle), player.currentPosition)
             player.prepare()
+            hasSubtitle = nowHas
         }
-        hasSubtitle = subtitle != null
     }
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
@@ -120,7 +122,7 @@ fun LocalScreen(
         player.addListener(listener)
         onDispose {
             player.release()
-            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
     PlayerHousekeeping(player, title, active, leaveMode, keys, onPlaying) {}
@@ -128,6 +130,7 @@ fun LocalScreen(
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val landscapeNow by rememberUpdatedState(landscape)
     val screenHold = rememberScreenHold()
+    HideSystemBars(landscape && active && !pip)
     BackHandler(active && screenHold.hold == Hold.LANDSCAPE) { screenHold.hold = Hold.PORTRAIT }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
@@ -155,6 +158,7 @@ fun LocalScreen(
                 it.setFullscreenButtonState(landscape)
                 it.useController = !pip
             },
+            onRelease = { it.player = null },
             // Upright, the buttons stay clear of the status bar and the gesture bar; turned, the picture takes the whole screen.
             modifier = if (landscape || pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().systemBarsPadding(),
         )

@@ -15,4 +15,10 @@ class SubtitleFilesTest {
         assertEquals("2026.05.01 한신.srt", srtName("2026.05.01 한신.mp4", emptySet()))
         assertEquals("경기.srt", srtName("경기", emptySet()))
     }
+
+    @Test fun sanitizesIllegalFilenameCharsAndEmptyBase() {
+        assertEquals("a b c.srt", srtName("a:b/c?.mp4", emptySet()))
+        assertEquals("subtitles.srt", srtName(".mp4", emptySet()))
+        assertEquals("subtitles.srt", srtName("///", emptySet()))
+    }
 }

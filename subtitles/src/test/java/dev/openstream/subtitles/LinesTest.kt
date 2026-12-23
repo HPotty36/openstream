@@ -124,4 +124,23 @@ class LinesTest {
         assertFalse(isMissed(4.0, ""))
         assertFalse(isMissed(8.0, "タイガース逆転"))
     }
+
+    @Test fun shortUtteranceWithLateTailPullsTailBackInsteadOfShiftingHead() {
+        val tokens = listOf(
+            TimedToken("三", 0.0),
+            TimedToken("振", 0.1),
+            TimedToken("し", 0.2),
+            TimedToken("た", 5.0),
+        )
+        val lines = splitLines(tokens, endSec = 5.5)
+        assertEquals(listOf("三振した"), lines.map { it.text })
+        assertEquals(0L, lines[0].startMs)
+        assertTrue("endMs should be pulled near 0.35s, was ${lines[0].endMs}", lines[0].endMs <= 1500L)
+    }
+
+    @Test fun punctuationDoesNotCountAgainstLineCharacterLimit() {
+        val tokens = toks("あ、い、う、え、お、か、き、く、け、こ、さ、し、す、せ、そ、", 0.0, 0.1)
+        val lines = splitLines(tokens, endSec = 4.0)
+        assertEquals(1, lines.size)
+    }
 }

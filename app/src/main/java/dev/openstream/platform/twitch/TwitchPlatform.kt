@@ -17,9 +17,10 @@ import dev.openstream.platform.Source
 import dev.openstream.platform.SourceType
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
+import dev.openstream.platform.executeCancellable
+import dev.openstream.platform.readStringBounded
 import dev.openstream.platform.youtube.USER_AGENT
 import java.io.IOException
-import java.net.URLEncoder
 import java.time.Instant
 import java.util.Locale
 import kotlin.random.Random
@@ -39,6 +40,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,6 +55,7 @@ private const val USER = "id login displayName profileImageURL(width:150)"
 private const val STREAM = "id title createdAt previewImageURL(width:440,height:248) game{displayName}"
 private const val VIDEO = "id title lengthSeconds publishedAt previewThumbnailURL(width:440,height:248)"
 private const val ACCESS = """params:{platform:"web",playerBackend:"mediaplayer",playerType:"site"}"""
+private val TWITCH_LOGIN = Regex("^[a-z0-9_]{1,64}$")
 
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.child(key: String): JsonObject? = this[key] as? JsonObject
@@ -83,7 +86,7 @@ fun parseChatLine(line: String): ChatMessage? {
     val (shown, emotes) = chatText(clean, drop = gifs.map { it.first }, emotes = chatEmotes(tags["emotes"].orEmpty()))
     return ChatMessage(
         tags["id"] ?: "${login}-${text.hashCode()}",
-        tags["display-name"]?.takeIf { it.isNotEmpty() } ?: login,
+        tags["display-name"]?.let(::unescapeTag)?.takeIf { it.isNotEmpty() } ?: login,
         shown,
         gifs.map { it.second },
         emotes,
@@ -145,17 +148,19 @@ private fun unescapeTag(value: String): String = buildString {
 class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
     override val id = PlatformId.TWITCH
 
-    private fun gql(query: String, variables: JsonObject): JsonObject {
+    private suspend fun gql(query: String, variables: JsonObject): JsonObject {
         val body = buildJsonObject {
             put("query", query)
             put("variables", variables)
         }.toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url("https://gql.twitch.tv/gql").post(body)
             .header("Client-ID", CLIENT_ID).header("User-Agent", USER_AGENT).build()
-        val root = client.newCall(request).execute().use { response ->
+        val text = client.executeCancellable(request).use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            Json.parseToJsonElement(response.body.string()).jsonObject
+            response.body.readStringBounded()
         }
+        val root = runCatching { Json.parseToJsonElement(text).jsonObject }
+            .getOrElse { throw PlatformException("Twitch가 응답하지 않습니다.") }
         return root.child("data") ?: throw PlatformException("Twitch가 응답하지 않습니다.")
     }
 
@@ -174,16 +179,19 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
         publishedAt = time(stream.text("createdAt")),
     )
 
-    private fun videoItem(video: JsonObject, channel: Channel) = StreamItem(
-        platform = id,
-        id = "video:${video.text("id")}",
-        kind = ItemKind.VIDEO,
-        title = video.text("title").orEmpty(),
-        channel = channel,
-        thumbnailUrl = video.text("previewThumbnailURL"),
-        durationSeconds = (video["lengthSeconds"] as? JsonPrimitive)?.longOrNull,
-        publishedAt = time(video.text("publishedAt")),
-    )
+    private fun videoItem(video: JsonObject, channel: Channel): StreamItem? {
+        val videoId = video.text("id")?.takeIf { it.isNotBlank() } ?: return null
+        return StreamItem(
+            platform = id,
+            id = "video:$videoId",
+            kind = ItemKind.VIDEO,
+            title = video.text("title").orEmpty(),
+            channel = channel,
+            thumbnailUrl = video.text("previewThumbnailURL"),
+            durationSeconds = (video["lengthSeconds"] as? JsonPrimitive)?.longOrNull,
+            publishedAt = time(video.text("publishedAt")),
+        )
+    }
 
     /** Channels that are live come first, as broadcasts; then every channel that matched. */
     override suspend fun search(query: String, page: String?): Page<SearchResult> = withContext(Dispatchers.IO) {
@@ -197,7 +205,7 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
         Page(live + users.map { SearchResult.OfChannel(channelOf(it)) })
     }
 
-    private fun user(login: String, extra: String = ""): JsonObject =
+    private suspend fun user(login: String, extra: String = ""): JsonObject =
         gql("query(\$l:String!){user(login:\$l){$USER stream{$STREAM} $extra}}", vars("l", login)).child("user")
             ?: throw ChannelGoneException("Twitch에 없는 채널입니다.")
 
@@ -207,9 +215,18 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
         user(channelId, "description").text("description")?.takeIf { it.isNotBlank() }
     }
 
-    private fun videos(login: String, after: String?, count: Int): Pair<JsonObject, Page<StreamItem>> {
-        val cursor = if (after == null) "" else ",after:\"$after\""
-        val user = user(login, "videos(first:$count,sort:TIME$cursor){totalCount edges{cursor node{$VIDEO}} pageInfo{hasNextPage}}")
+    private suspend fun videos(login: String, after: String?, count: Int): Pair<JsonObject, Page<StreamItem>> {
+        val variables = buildJsonObject {
+            put("l", login)
+            put("c", count)
+            if (after != null) put("a", after)
+        }
+        val query = if (after == null) {
+            "query(\$l:String!,\$c:Int!){user(login:\$l){$USER stream{$STREAM} videos(first:\$c,sort:TIME){totalCount edges{cursor node{$VIDEO}} pageInfo{hasNextPage}}}}"
+        } else {
+            "query(\$l:String!,\$c:Int!,\$a:Cursor){user(login:\$l){$USER stream{$STREAM} videos(first:\$c,sort:TIME,after:\$a){totalCount edges{cursor node{$VIDEO}} pageInfo{hasNextPage}}}}"
+        }
+        val user = gql(query, variables).child("user") ?: throw ChannelGoneException("Twitch에 없는 채널입니다.")
         val channel = channelOf(user)
         val videos = user.child("videos")
         val edges = videos?.list("edges").orEmpty()
@@ -235,10 +252,18 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
         listOfNotNull(user.child("stream")?.let { liveItem(it, channelOf(user)) }) + page.items
     }
 
-    private fun playlist(base: String, token: JsonObject?): String {
+    private fun playlist(base: okhttp3.HttpUrl, token: JsonObject?): String {
         val value = token?.text("value") ?: throw PlatformException("볼 수 없는 방송입니다.")
-        return "$base?sig=${token.text("signature")}&token=${URLEncoder.encode(value, "UTF-8")}" +
-            "&allow_source=true&allow_audio_only=true&p=${Random.nextInt(1_000_000)}&player=twitchweb"
+        val signature = token.text("signature")?.takeIf { it.isNotBlank() } ?: throw PlatformException("볼 수 없는 방송입니다.")
+        return base.newBuilder()
+            .addQueryParameter("sig", signature)
+            .addQueryParameter("token", value)
+            .addQueryParameter("allow_source", "true")
+            .addQueryParameter("allow_audio_only", "true")
+            .addQueryParameter("p", Random.nextInt(1_000_000).toString())
+            .addQueryParameter("player", "twitchweb")
+            .build()
+            .toString()
     }
 
     override suspend fun playback(itemId: String): Playback = withContext(Dispatchers.IO) {
@@ -248,10 +273,13 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
             val stream = user.child("stream") ?: throw PlatformException("지금은 방송 중이 아닙니다.")
             val token = gql("query(\$l:String!){streamPlaybackAccessToken(channelName:\$l,$ACCESS){value signature}}", vars("l", login))
                 .child("streamPlaybackAccessToken")
+            val hlsBase = "https://usher.ttvnw.net/api/channel/hls".toHttpUrl().newBuilder()
+                .addPathSegment("$login.m3u8")
+                .build()
             Playback(
                 liveItem(stream, channelOf(user)),
                 stream.child("game")?.text("displayName").orEmpty(),
-                listOf(Source(playlist("https://usher.ttvnw.net/api/channel/hls/$login.m3u8", token), SourceType.HLS)),
+                listOf(Source(playlist(hlsBase, token), SourceType.HLS)),
             )
         } else {
             val videoId = itemId.removePrefix("video:")
@@ -259,10 +287,15 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
                 ?: throw PlatformException("볼 수 없는 영상입니다. 이 지역에서는 Twitch 지난 방송을 볼 수 없을 수 있습니다.")
             val token = gql("query(\$id:ID!){videoPlaybackAccessToken(id:\$id,$ACCESS){value signature}}", vars("id", videoId))
                 .child("videoPlaybackAccessToken")
+            val item = videoItem(video, video.child("owner")?.let(::channelOf) ?: Channel(id, "", ""))
+                ?: throw PlatformException("볼 수 없는 영상입니다.")
+            val vodBase = "https://usher.ttvnw.net/vod".toHttpUrl().newBuilder()
+                .addPathSegment("$videoId.m3u8")
+                .build()
             Playback(
-                videoItem(video, video.child("owner")?.let(::channelOf) ?: Channel(id, "", "")),
+                item,
                 video.text("description").orEmpty(),
-                listOf(Source(playlist("https://usher.ttvnw.net/vod/$videoId.m3u8", token), SourceType.HLS)),
+                listOf(Source(playlist(vodBase, token), SourceType.HLS)),
             )
         }
     }
@@ -276,7 +309,11 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     /** Chat is plain IRC over a web socket; a "justinfan" name reads without an account. */
     override fun liveChat(itemId: String): Flow<ChatMessage> = callbackFlow {
-        val login = itemId.removePrefix("live:").lowercase()
+        val login = itemId.removePrefix("live:").lowercase(Locale.US)
+        if (!TWITCH_LOGIN.matches(login)) {
+            close(PlatformException("올바르지 않은 채널입니다."))
+            return@callbackFlow
+        }
         val request = Request.Builder().url("wss://irc-ws.chat.twitch.tv:443").build()
         val socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -288,8 +325,14 @@ class TwitchPlatform(private val client: OkHttpClient) : StreamingPlatform {
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 text.split("\r\n").forEach { line ->
-                    if (line.startsWith("PING")) webSocket.send("PONG :tmi.twitch.tv")
-                    else parseChatLine(line)?.let { trySend(it) }
+                    when {
+                        line.startsWith("PING") -> {
+                            val payload = line.removePrefix("PING").trimStart().ifEmpty { ":tmi.twitch.tv" }
+                            webSocket.send("PONG $payload")
+                        }
+                        line.contains(" RECONNECT") || line == "RECONNECT" -> webSocket.close(1000, "reconnect")
+                        else -> parseChatLine(line)?.let { trySend(it) }
+                    }
                 }
             }
 

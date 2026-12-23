@@ -107,4 +107,20 @@ class TranslatorTest {
     @Test fun aBracketedNumberInsideAStringIsNotTakenForTheArray() {
         assertEquals(listOf("에피소드 [2]", "끝"), parseArray("[\"에피소드 [2]\", \"끝\"]"))
     }
+
+    @Test fun readsLastArrayEvenWhenStringsContainBrackets() {
+        val reply = "[\"첫 번째 [1]\"]\nLet me fix that:\n[\"수정 [1]\", \"완료 [2]\"]"
+        assertEquals(listOf("수정 [1]", "완료 [2]"), parseArray(reply))
+    }
+
+    @Test fun rejectsMalformedReplyTextJson() {
+        assertThrows(TranslationException::class.java) { replyText("{not json") }
+        assertThrows(TranslationException::class.java) { replyText("""{"content":"not-an-array"}""") }
+        assertThrows(TranslationException::class.java) { replyText("""{"content":[123]}""") }
+    }
+
+    @Test fun subtitlePromptSanitizesGlossaryNewlines() {
+        val prompt = subtitlePrompt(listOf(dev.openstream.subtitles.GlossaryEntry("高橋\n遥人", "다카하시\r\n하루토", "투수\n좌완")))
+        assertTrue(prompt.contains("高橋 遥人 → 다카하시 하루토 (투수 좌완)"))
+    }
 }

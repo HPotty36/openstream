@@ -73,18 +73,19 @@ private fun withMarks(tokens: List<TimedToken>): List<TimedToken> {
 private fun settled(tokens: List<TimedToken>, pauseSec: Double, minChars: Int): List<TimedToken> {
     val step = 0.15
     val out = tokens.toMutableList()
+    val totalLetters = chars(out)
     var chars = 0
     var head = 0
     for (k in 1 until out.size) {
-        chars += out[k - 1].text.length
-        if (chars > minChars) break
+        chars += letters(out[k - 1].text)
+        if (chars > minChars || totalLetters - chars <= minChars) break
         if (out[k].startSec - out[k - 1].startSec > pauseSec) head = k
     }
-    for (j in 0 until head) out[j] = out[j].copy(startSec = out[head].startSec - step * (head - j))
+    for (j in 0 until head) out[j] = out[j].copy(startSec = (out[head].startSec - step * (head - j)).coerceAtLeast(0.0))
     chars = 0
     var tail = out.size
     for (k in out.size - 1 downTo 1) {
-        chars += out[k].text.length
+        chars += letters(out[k].text)
         if (chars > minChars) break
         if (out[k].startSec - out[k - 1].startSec > pauseSec) tail = k
     }
@@ -103,7 +104,7 @@ private fun fit(line: List<TimedToken>, spanSec: Double, maxChars: Int, minChars
     var bestScore = Double.NEGATIVE_INFINITY
     var before = 0
     for (i in 1 until line.size) {
-        before += line[i - 1].text.length
+        before += letters(line[i - 1].text)
         if (before < minChars || total - before < minChars) continue
         val score = wordEnd(line[i - 1], line[i]) - 2.0 * abs(2 * before - total) / total
         if (score > bestScore) {
