@@ -1,5 +1,6 @@
 package dev.openstream.captions
 
+import androidx.annotation.RequiresApi
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -69,12 +70,14 @@ class SubtitleFiles(private val context: Context, private val jobs: JobStore) {
     }.isSuccess
 
     /** Display name and folder of a MediaStore row. */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun row(uri: Uri): Pair<String, String>? =
         resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0).orEmpty() to it.getString(1).orEmpty() else null
         }
 
     /** The names this app can see in a Downloads folder. */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun namesIn(folder: String): Set<String> = resolver.query(
         MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
         "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf(folder), null,

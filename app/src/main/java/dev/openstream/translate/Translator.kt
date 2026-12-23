@@ -99,15 +99,50 @@ Use the Korean name Korean viewers already know when there is one. Otherwise wri
  * the model now and then sends a wrong array, says so, and sends the right one after it.
  */
 fun parseArray(reply: String): List<String> {
-    val starts = reply.indices.filter { reply[it] == '[' }
-    val ends = reply.indices.filter { reply[it] == ']' }
-    for (start in starts.asReversed()) {
-        for (end in ends.asReversed()) {
-            if (end <= start) break
-            strings(reply.substring(start, end + 1))?.let { return it }
+    strings(reply.trim())?.let { return it }
+    var last: List<String>? = null
+    var i = 0
+    while (i < reply.length) {
+        if (reply[i] == '[') {
+            val end = matchingBracket(reply, i)
+            if (end > i) {
+                val parsed = strings(reply.substring(i, end + 1))
+                if (parsed != null) {
+                    last = parsed
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        i++
+    }
+    return last ?: throw TranslationException("번역 결과를 읽을 수 없습니다.")
+}
+
+private fun matchingBracket(text: String, start: Int): Int {
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (i in start until text.length) {
+        val ch = text[i]
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                ch == '\\' -> escaped = true
+                ch == '"' -> inString = false
+            }
+            continue
+        }
+        when (ch) {
+            '"' -> inString = true
+            '[' -> depth++
+            ']' -> {
+                depth--
+                if (depth == 0) return i
+            }
         }
     }
-    throw TranslationException("번역 결과를 읽을 수 없습니다.")
+    return -1
 }
 
 private fun strings(json: String): List<String>? {

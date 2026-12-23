@@ -124,10 +124,12 @@ class SubtitleWorker(context: Context, params: WorkerParameters) : CoroutineWork
         manager.notify(id, notification)
     }
 
-    /** Opens the app; with a job, its video (`uri` and `title` extras). */
+    /** Opens the app; with a job, passes its key so MainActivity opens only known jobs. */
     private fun open(requestCode: Int, job: SubtitleJob?): PendingIntent {
         val intent = Intent(applicationContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (job != null) intent.putExtra("uri", job.uri).putExtra("title", job.title)
+        if (job != null) intent.putExtra(EXTRA_SUBTITLE_JOB_KEY, keyOf(job.uri))
         return PendingIntent.getActivity(applicationContext, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }
+
+internal const val EXTRA_SUBTITLE_JOB_KEY = "dev.openstream.SUBTITLE_JOB_KEY"

@@ -160,7 +160,10 @@ class Downloads(
                 while (true) {
                     val size = extractor.readSampleData(buffer, 0)
                     if (size < 0) break
-                    info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+                    var flags = 0
+                    if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) flags = flags or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+                    info.set(0, size, extractor.sampleTime, flags)
                     muxer.writeSampleData(tracks[index], buffer, info)
                     extractor.advance()
                 }
