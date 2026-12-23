@@ -72,6 +72,28 @@ private val HTML_BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
 
 private class CachedInfo<T>(val value: T, val cachedAt: Long)
 
+private const val FEED_TRIES = 3
+
+/**
+ * A channel's feed as XML. Null when the page has to say what the channel uploaded: the channel has no feed (404:
+ * it is gone, or YouTube gives it none), or the feed server failed [FEED_TRIES] times running. That server answers
+ * 5xx now and then to a channel that is there and 200 a moment later, so a failure is asked for again after [pause].
+ */
+internal suspend fun fetchFeed(client: OkHttpClient, url: String, pause: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) }): String? {
+    val request = okhttp3.Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+    repeat(FEED_TRIES) { attempt ->
+        if (attempt > 0) pause(400L * attempt)
+        client.executeCancellable(request).use { response ->
+            when {
+                response.isSuccessful -> return response.body.readStringBounded()
+                response.code == 404 -> return null
+                response.code < 500 -> throw PlatformException("YouTube가 응답하지 않습니다 (HTTP ${response.code}).")
+            }
+        }
+    }
+    return null
+}
+
 /** YouTube through NewPipeExtractor. Items and channels are identified by their address. */
 class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
     override val id = PlatformId.YOUTUBE
@@ -231,16 +253,8 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
     /** From the channel's RSS feed: one small request, where the channel page takes several large ones. */
     override suspend fun latest(channel: Channel): List<StreamItem> = withContext(Dispatchers.IO) {
         val channelId = youtubeChannelId(channel.id) ?: return@withContext fromPage(channel)
-        val request = okhttp3.Request.Builder().url("https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
-            .header("User-Agent", USER_AGENT).build()
-        val xml = client.executeCancellable(request).use { response ->
-            when {
-                response.isSuccessful -> response.body.readStringBounded()
-                // No feed: the channel is gone, or has no feed for some other reason. Its page tells which.
-                response.code == 404 -> null
-                else -> throw PlatformException("YouTube가 응답하지 않습니다 (HTTP ${response.code}).")
-            }
-        } ?: return@withContext fromPage(channel)
+        val xml = fetchFeed(client, "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
+            ?: return@withContext fromPage(channel)
         parseFeed(xml, channel)
     }
 
