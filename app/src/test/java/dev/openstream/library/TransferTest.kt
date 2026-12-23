@@ -112,5 +112,22 @@ class TransferTest {
         assertThrows(ImportException::class.java) { parseImport("") }
         assertThrows(ImportException::class.java) { parseImport("just,some\ntext") }
         assertThrows(ImportException::class.java) { parseImport("{broken") }
+        assertEquals(emptyList<Channel>(), parseImport("""{"app":{"nested":1},"subscriptions":[]}""").subscriptions)
+        assertEquals(emptyList<Channel>(), parseImport("""{"subscriptions":[{"service_id":{"bad":1},"url":"$nasa","name":"NASA"}]}""").subscriptions)
+    }
+
+    @Test fun rejectsOversizedPlainFileWithoutOom() {
+        val huge = object : java.io.InputStream() {
+            private var remaining = (33L shl 20)
+            override fun read(): Int = if (remaining-- > 0) 'a'.code else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (remaining <= 0) return -1
+                val n = minOf(len.toLong(), remaining).toInt()
+                java.util.Arrays.fill(b, off, off + n, 'a'.code.toByte())
+                remaining -= n
+                return n
+            }
+        }
+        assertThrows(ImportException::class.java) { readImport(huge) { emptyList() } }
     }
 }

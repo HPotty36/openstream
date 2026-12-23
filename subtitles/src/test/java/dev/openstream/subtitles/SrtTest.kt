@@ -43,4 +43,24 @@ class SrtTest {
     @Test fun nothingToWrite() {
         assertEquals("", writeSrt(emptyList()))
     }
+
+    @Test fun writesAsciiDigitsUnderNonUsLocaleAndClampsNegativeTimes() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            assertEquals(
+                "1\n00:00:00,000 --> 00:00:01,500\n첫 줄\n둘째 줄\n",
+                writeSrt(listOf(Cue(-500, 1500, "첫 줄\n\n둘째 줄"))),
+            )
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
+    @Test fun blankCuesDoNotCutPreviousCueShortInLinger() {
+        val cues = listOf(Cue(1000, 1400, "삼진입니다"), Cue(1500, 1600, "   "), Cue(5000, 6000, "다음"))
+        val result = linger(cues)
+        assertEquals(2, result.size)
+        assertEquals(2200L, result[0].endMs)
+    }
 }

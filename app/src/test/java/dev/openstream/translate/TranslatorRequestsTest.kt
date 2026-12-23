@@ -172,4 +172,17 @@ class TranslatorRequestsTest {
         translator.translate(listOf("Ülkemize gelip"))
         assertEquals(4, api.calls.size)
     }
+
+    @Test fun overloadedAndServerErrorsAreRetried() = runBlocking {
+        val api = FakeApi { call, texts ->
+            when (call) {
+                1 -> FakeReply(529, """{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}""")
+                2 -> FakeReply(500, """{"type":"error","error":{"type":"api_error","message":"internal"}}""")
+                else -> translated(texts.map { "번역 $it" })
+            }
+        }
+        assertEquals(listOf("번역 hello there"), translator(api).translate(listOf("hello there")))
+        assertEquals(3, api.calls.size)
+        assertEquals(2, pauses.size)
+    }
 }

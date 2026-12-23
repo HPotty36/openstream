@@ -72,8 +72,10 @@ class TwitchTest {
 
     // Tag values escape ";" as "\:" and spaces as "\s".
     @Test fun unescapesTagValues() {
-        val line = "@gifs=0-2|x|https://a.example/c.gif?k=1\\:2\\s3;id=m :a!a@a.tmi.twitch.tv PRIVMSG #c :[G]"
-        assertEquals(listOf("https://a.example/c.gif?k=1;2 3"), parseChatLine(line)!!.gifs)
+        val line = "@display-name=Foo\\sBar\\:Baz\\\\Q;gifs=0-2|x|https://a.example/c.gif?k=1\\:2\\s3;id=m :a!a@a.tmi.twitch.tv PRIVMSG #c :[G]"
+        val parsed = parseChatLine(line)!!
+        assertEquals("Foo Bar;Baz\\Q", parsed.author)
+        assertEquals(listOf("https://a.example/c.gif?k=1;2 3"), parsed.gifs)
     }
 
     /** Talks to the real Twitch, so it only runs with -Plive=true. */
