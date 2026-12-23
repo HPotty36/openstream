@@ -47,16 +47,20 @@ suspend fun transcribe(
     // back; it sometimes loses words with that sound too. A stretch is read on its own, and again with the sound
     // before it only when nothing came in its first second; the reading that heard more in the stretch itself is kept.
     fun take(chunk: SpeechChunk) {
+        ensureActive()
         val start = base + chunk.startSample
         val end = start + chunk.samples.size
         val startSec = (start + chunk.leadIn).toDouble() / SAMPLE_RATE
         val endSec = end.toDouble() / SAMPLE_RATE
+        var usedLeadIn = false
         var tokens = read(chunk.samples.copyOfRange(chunk.leadIn, chunk.samples.size), startSec)
         if (chunk.leadIn > 0 && (tokens.size < 2 || tokens[1].startSec - startSec > 1.0)) {
+            ensureActive()
             val withLeadIn = read(chunk.samples, start.toDouble() / SAMPLE_RATE)
             val heard = { reading: List<TimedToken> -> reading.filter { it.startSec >= startSec }.sumOf { it.text.length } }
             if (heard(withLeadIn) > heard(tokens)) {
                 tokens = withLeadIn
+                usedLeadIn = true
                 // The lead-in may be the end of a gap read just before: this reading replaces what was heard there.
                 val leadInMs = start * 1000 / SAMPLE_RATE
                 state = state.copy(lines = state.lines.filter { it.startMs < leadInMs })
@@ -67,7 +71,8 @@ suspend fun transcribe(
         val scrap = !chunk.heard && letters(text) < MIN_UNHEARD_CHARS
         // Sound the detector passed over is cut from the speech next to it wherever the detector says, which can be
         // inside a word; both sides then hear the word.
-        val before = if (scrap || (chunk.heard && lastHeard)) state.lines else withoutEcho(state.lines, text, (startSec * 1000).toLong())
+        val echoStartMs = if (usedLeadIn) start * 1000 / SAMPLE_RATE else (startSec * 1000).toLong()
+        val before = if (scrap || (chunk.heard && lastHeard)) state.lines else withoutEcho(state.lines, text, echoStartMs)
         lastHeard = chunk.heard
         state = state.copy(
             doneSamples = end,
@@ -95,7 +100,10 @@ suspend fun transcribe(
         }
     }
     splitter.flush()
-    while (true) take(splitter.next() ?: break)
+    while (true) {
+        ensureActive()
+        take(splitter.next() ?: break)
+    }
     state = state.copy(doneSamples = totalSamples, complete = true, lines = dropFragments(state.lines))
     checkpoint(state)
     progress(1f)

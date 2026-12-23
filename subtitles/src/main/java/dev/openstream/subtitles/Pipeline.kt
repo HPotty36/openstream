@@ -29,10 +29,16 @@ class SubtitlePipeline(
     private fun transcriptFile(uri: String) = File(store.dir(uri), "transcript.json")
     private fun srtFile(uri: String) = File(store.dir(uri), "ko.srt")
 
-    private fun savedTranscript(uri: String): Transcript =
-        transcriptFile(uri).takeIf { it.exists() }?.let { transcriptOf(it.readText()) } ?: Transcript()
+    private fun savedTranscript(uri: String): Transcript {
+        val file = transcriptFile(uri)
+        if (!file.exists()) return Transcript()
+        return runCatching { transcriptOf(file.readText()) }.getOrElse {
+            file.delete()
+            Transcript()
+        }
+    }
 
-    suspend fun run(job: SubtitleJob) = guarded(job) {
+    suspend fun run(job: SubtitleJob, existingOnly: Boolean = false) = guarded(job, existingOnly) {
         prepare(job.uri)
         var transcript = savedTranscript(job.uri)
         if (!transcript.complete) {
@@ -41,7 +47,13 @@ class SubtitlePipeline(
             report(job.uri, Stage.TRANSCRIBING)
             transcript = engine(hotwords).use { e ->
                 splitter().use { s ->
-                    transcribe(pcm(job.uri), transcript, e, s, { transcriptFile(job.uri).writeAtomically(it.toJson()) }) {
+                    transcribe(
+                        pcm(job.uri),
+                        transcript,
+                        e,
+                        s,
+                        { if (!store.writeFile(job.uri, "transcript.json", it.toJson())) throw JobRemoved() },
+                    ) {
                         report(job.uri, Stage.TRANSCRIBING, it)
                     }
                 }
@@ -61,7 +73,7 @@ class SubtitlePipeline(
                     report(job.uri, Stage.TRANSLATING, it.toFloat() / transcript.lines.size)
                 }
             }
-            srt.writeAtomically(writeSrt(linger(cues)))
+            if (!store.writeFile(job.uri, "ko.srt", writeSrt(linger(cues)))) throw JobRemoved()
         }
         val published = publish(store.get(job.uri) ?: throw JobRemoved(), srt.readText())
         store.update(job.uri) {
@@ -70,23 +82,28 @@ class SubtitlePipeline(
     }
 
     /** Takes the audio out now, for a video the app may not be allowed to open later; the job stays queued. */
-    suspend fun extractNow(job: SubtitleJob) = guarded(job.copy(stage = Stage.QUEUED, progress = 0f)) {
+    suspend fun extractNow(job: SubtitleJob) = guarded(job.copy(stage = Stage.QUEUED, progress = 0f), existingOnly = false) {
         if (!savedTranscript(job.uri).complete && !pcm(job.uri).exists()) extractAudio(job.uri)
         store.update(job.uri) { it.copy(stage = Stage.QUEUED, progress = 0f) } ?: throw JobRemoved()
     }
 
-    private suspend fun guarded(job: SubtitleJob, block: suspend () -> Unit) {
+    private suspend fun guarded(job: SubtitleJob, existingOnly: Boolean, block: suspend () -> Unit) {
         if (!store.hold(job.uri)) return
         try {
-            store.put(job.copy(error = null))
+            if (existingOnly) {
+                store.update(job.uri) { it.copy(error = null) } ?: return
+            } else {
+                store.put(job.copy(error = null))
+            }
             block()
         } catch (e: CancellationException) {
             throw e
         } catch (e: JobRemoved) {
             work(job.uri).deleteRecursively()
+            if (store.get(job.uri) == null) store.dir(job.uri).deleteRecursively()
         } catch (e: Exception) {
             val waits = e is TranslationException && e.needsKey
-            store.update(job.uri) {
+            store.updateBestEffort(job.uri) {
                 it.copy(stage = if (waits) Stage.WAITING_FOR_KEY else Stage.FAILED, progress = 0f, error = if (waits) e.message else failureMessage(e))
             }
         } finally {

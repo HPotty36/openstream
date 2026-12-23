@@ -80,12 +80,15 @@ import dev.openstream.ui.windowLayout
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 private const val STALE_AFTER_MS = 30 * 60_000L
 
@@ -96,11 +99,12 @@ class FeedRefresher(
     private val settings: AppSettings,
     private val scope: CoroutineScope,
 ) {
+    private val refreshLock = Mutex()
     var refreshing by mutableStateOf(false); private set
     /** The channels the last refresh could not read, each with the reason. */
     var failures by mutableStateOf(emptyList<RefreshFailure>()); private set
     /** When the feed was last refreshed, for the screen to show; 0 when it never was. */
-    var lastRefresh by mutableStateOf(settings.lastFeedRefresh); private set
+    var lastRefresh by androidx.compose.runtime.mutableLongStateOf(settings.lastFeedRefresh); private set
 
     fun refresh() {
         scope.launch { refreshNow() }
@@ -108,45 +112,50 @@ class FeedRefresher(
 
     /** Returns what was not in the feed before; empty on the very first refresh, when everything would be new. */
     suspend fun refreshNow(): List<StreamItem> {
-        if (refreshing) return emptyList()
-        refreshing = true
-        run {
-            try {
-                val known = library.feedKeys()
-                val failed = ConcurrentLinkedQueue<RefreshFailure>()
-                val gate = Semaphore(8)
-                val items = coroutineScope {
-                    library.subscriptions().map { channel ->
-                        async {
-                            gate.withPermit {
-                                try {
-                                    platform(channel.platform)?.latest(channel).orEmpty()
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    failed.add(refreshFailure(channel, e))
-                                    emptyList()
-                                }
+        if (!refreshLock.tryLock()) return emptyList()
+        try {
+            withContext(Dispatchers.Main.immediate) { refreshing = true }
+            val known = library.feedKeys()
+            val failed = ConcurrentLinkedQueue<RefreshFailure>()
+            val gate = Semaphore(8)
+            val items = coroutineScope {
+                library.subscriptions().map { channel ->
+                    async {
+                        gate.withPermit {
+                            try {
+                                platform(channel.platform)?.latest(channel).orEmpty()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                failed.add(refreshFailure(channel, e))
+                                emptyList()
                             }
                         }
-                    }.awaitAll().flatten()
-                }
-                library.refreshFeed(items)
-                failures = failed.sortedWith(compareByDescending<RefreshFailure> { it.gone }.thenBy { it.channel.name.lowercase() })
-                val first = settings.lastFeedRefresh == 0L
-                settings.lastFeedRefresh = System.currentTimeMillis()
-                lastRefresh = settings.lastFeedRefresh
-                return if (first) emptyList() else items.filter { "${it.platform.id}|${it.id}" !in known }
-            } finally {
-                refreshing = false
+                    }
+                }.awaitAll().flatten()
             }
+            library.refreshFeed(items)
+            val sortedFailures = failed.sortedWith(compareByDescending<RefreshFailure> { it.gone }.thenBy { it.channel.name.lowercase() })
+            val first = settings.lastFeedRefresh == 0L
+            val now = System.currentTimeMillis()
+            settings.lastFeedRefresh = now
+            withContext(Dispatchers.Main.immediate) {
+                failures = sortedFailures
+                lastRefresh = now
+            }
+            return if (first) emptyList() else items.filter { "${it.platform.id}|${it.id}" !in known }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) { refreshing = false }
+            refreshLock.unlock()
         }
     }
 
     /** Unsubscribes [channel] and drops it from [failures]. */
     suspend fun unsubscribeFailed(channel: Channel) {
         library.unsubscribe(channel)
-        failures = failures.filterNot { it.channel.platform == channel.platform && it.channel.id == channel.id }
+        withContext(Dispatchers.Main.immediate) {
+            failures = failures.filterNot { it.channel.platform == channel.platform && it.channel.id == channel.id }
+        }
     }
 
     fun refreshIfStale() {
@@ -154,7 +163,7 @@ class FeedRefresher(
     }
 
     // Channels whose picture was already asked for in this run, found or not, so a failing one is not asked again and again.
-    private val avatarAsked = mutableSetOf<String>()
+    private val avatarAsked = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** Looks up the pictures of subscribed channels that have none, as after an import. */
     fun fillAvatars() {
@@ -251,7 +260,7 @@ fun FeedScreen(
                     Row(verticalAlignment = Alignment.Top) {
                         // 10 + the cell's own 6 puts the first picture on the 16dp line the logo and the thumbnails start at.
                         LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 4.dp)) {
-                            items(strip) { channel ->
+                            items(strip, key = { "${it.platform.id}|${it.id}" }) { channel ->
                                 val broadcast = live[channel.platform to channel.id]
                                 StripChannel(
                                     channel,
@@ -284,12 +293,12 @@ fun FeedScreen(
             if (windowLayout().tablet) {
                 LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
                     item(span = { GridItemSpan(maxLineSpan) }) { head() }
-                    gridItems(list) { item -> VideoCard(item, onClick = { onItem(item) }, showPlatform = true) }
+                    gridItems(list, key = { "${it.platform.id}|${it.id}" }) { item -> VideoCard(item, onClick = { onItem(item) }, showPlatform = true) }
                 }
             } else {
                 LazyColumn {
                     item { head() }
-                    items(list) { item -> VideoRow(item, onClick = { onItem(item) }, showPlatform = true) }
+                    items(list, key = { "${it.platform.id}|${it.id}" }) { item -> VideoRow(item, onClick = { onItem(item) }, showPlatform = true) }
                 }
             }
         }

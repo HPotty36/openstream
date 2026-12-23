@@ -72,6 +72,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +87,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,12 +161,12 @@ import dev.openstream.library.PlaylistProgress
 import dev.openstream.platform.Playlist
 
 // Whole files are read piece by piece, which YouTube sends at full speed (see YouTubePieces).
-private val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true)
+private val http = DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(false)
 
 private fun mediaSource(source: Source, renewal: StreamRenewal?): MediaSource {
     val item = MediaItem.fromUri(source.url)
     // A server that turns our usual User-Agent away gets the one its source names, on every request.
-    val web = source.userAgent?.let { DefaultHttpDataSource.Factory().setUserAgent(it).setAllowCrossProtocolRedirects(true) } ?: http
+    val web = source.userAgent?.let { DefaultHttpDataSource.Factory().setUserAgent(it).setAllowCrossProtocolRedirects(false) } ?: http
     val pieces = androidx.media3.datasource.DataSource.Factory { PiecedDataSource(web.createDataSource(), renewal) }
     return when (source.type) {
         SourceType.HLS -> {
@@ -201,6 +203,7 @@ private class NowPlaying {
     /** Videos of the playlist in a row that could not play; one that plays resets it. */
     var failures = 0
     var countdown: Job? = null
+    var advancing: Job? = null
 }
 
 /** The quality button of a stream that comes in several: what is offered, what was picked, and the button's words. */
@@ -317,10 +320,10 @@ fun WatchScreen(
         player.addListener(listener)
         onDispose {
             now.playback?.item?.takeIf { it.kind != ItemKind.LIVE && player.currentPosition > 0 }
-                ?.let { onProgress(it, player.currentPosition) }
+                ?.let { saveProgress(it, player.currentPosition) }
             player.release()
             if (between.isHeld) between.release()
-            (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            context.findActivity()?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -334,6 +337,7 @@ fun WatchScreen(
         val renewal = now.playback?.item?.id?.let { id ->
             StreamRenewal(fetch = { runBlocking { platform.playback(id).sources.flatMap { listOfNotNull(it.url, it.audioUrl) } } })
         }
+        player.playWhenReady = activeNow
         player.setMediaSource(mediaSource(chosen, renewal))
         player.prepare()
         if (position > 0) player.seekTo(position)
@@ -343,19 +347,27 @@ fun WatchScreen(
     // A video that cannot be played at all counts as over, so a playlist can go past it.
     fun failed(message: String) {
         error = message
+        if (between.isHeld) between.release()
         if (queue != null) ends.trySend(true)
     }
 
     suspend fun open(load: Load) {
         now.countdown?.cancel()
+        now.countdown = null
         upNext = null
         error = null
         player.stop()
-        // A new video plays even when the last one was paused before the viewer moved on.
-        player.playWhenReady = true
+        // A new video plays only while this screen is active (not covered by LocalScreen).
+        player.playWhenReady = activeNow
         now.playback = null
+        now.source = null
         now.segments = emptyList()
         now.started = false
+        resumeAt = 0L
+        source = null
+        variants = emptyList()
+        playingHeight = 0
+        quality = QualityChoice.Best
         current = load.item
         playback = null
         try {
@@ -404,8 +416,12 @@ fun WatchScreen(
     suspend fun advance(index: Int) {
         val playing = queue ?: return
         now.countdown?.cancel()
+        now.countdown = null
         upNext = null
-        val target = playing.itemAt(index) ?: return
+        val target = playing.itemAt(index) ?: run {
+            if (between.isHeld) between.release()
+            return
+        }
         now.playback?.item?.takeIf { it.kind != ItemKind.LIVE && player.currentPosition > 0 }
             ?.let { saveProgress(it, player.currentPosition) }
         playing.index = index
@@ -413,7 +429,10 @@ fun WatchScreen(
         PlaybackService.retitle(context, target.title)
         loads.trySend(Load(target, null))
     }
-    val pick: (Int) -> Unit = { index -> scope.launch { advance(index) } }
+    val pick: (Int) -> Unit = { index ->
+        now.advancing?.cancel()
+        now.advancing = scope.launch { advance(index) }
+    }
 
     // The end of a video in a playlist: the next one comes up, by itself unless autoplay is off.
     LaunchedEffect(Unit) {
@@ -423,6 +442,7 @@ fun WatchScreen(
             if (failedToPlay) now.failures++
             val index = playing.index
             val next = playing.itemAt(index + 1)
+            if (playing.index != index) continue
             // The next page did not load: that is not the end of the playlist, and the bar's next button can try again.
             val pageFailed = playing.items.error
             if (next == null && pageFailed != null) {
@@ -433,15 +453,21 @@ fun WatchScreen(
             val step = endStep(index, current, next, failedToPlay, now.failures, settings.autoplay.value && activeNow)
             step.progress?.let { savePlaylistProgress(playing.playlist, it) }
             upNext = step.upNext
-            if (step.countdown && next != null) {
+            if (step.countdown && next != null && activeNow) {
                 between.acquire(60_000)
+                now.countdown?.cancel()
                 now.countdown = scope.launch {
                     for (left in COUNTDOWN_SECONDS downTo 1) {
+                        if (!activeNow) {
+                            if (between.isHeld) between.release()
+                            upNext = UpNext.Next(next, null)
+                            return@launch
+                        }
                         upNext = UpNext.Next(next, left)
                         delay(1000)
                     }
                     now.countdown = null
-                    advance(index + 1)
+                    if (activeNow) advance(index + 1) else if (between.isHeld) between.release()
                 }
             }
         }
@@ -462,13 +488,22 @@ fun WatchScreen(
     }
     // Jumps over the stretches viewers marked as sponsor reads.
     LaunchedEffect(Unit) {
+        var skippedFor: Playback? = null
+        val skipped = mutableSetOf<Long>()
         while (true) {
             delay(300)
+            if (!player.isPlaying) continue
+            val currentPlayback = now.playback
+            if (currentPlayback !== skippedFor) {
+                skippedFor = currentPlayback
+                skipped.clear()
+            }
             val segments = now.segments
             if (segments.isEmpty()) continue
             val at = player.currentPosition
             // Not in its last second: seeking back into a segment's end should not skip again.
-            val segment = segments.firstOrNull { at >= it.startMs && at < it.endMs - 1000 } ?: continue
+            val segment = segments.firstOrNull { it.startMs !in skipped && at >= it.startMs && at < it.endMs - 1000 } ?: continue
+            skipped += segment.startMs
             player.seekTo(segment.endMs)
             Toast.makeText(context, "스폰서 구간을 건너뛰었습니다.", Toast.LENGTH_SHORT).show()
         }
@@ -516,58 +551,68 @@ fun WatchScreen(
     }
 
     var controlsShown by remember { mutableStateOf(false) }
-    val playerBox: @Composable (Modifier) -> Unit = { modifier ->
-        Box(modifier.background(Color.Black)) {
-            AndroidView(
-                factory = {
-                    PlayerView(it).apply {
-                        this.player = player
-                        setShowNextButton(false)
-                        setShowPreviousButton(false)
-                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> controlsShown = visibility == View.VISIBLE })
-                        setFullscreenButtonClickListener { full ->
-                            if (tabletNow) fullscreenChosen = full
-                            else pressedHold(full, fullscreenNow)?.let { hold -> screenHold.hold = hold }
+    val miniNow by rememberUpdatedState(mini)
+    val pipNow by rememberUpdatedState(pip)
+    val chaptersNow by rememberUpdatedState(chapters)
+    val queueNow by rememberUpdatedState(queue)
+    val pickNow by rememberUpdatedState(pick)
+    val cancelCountdownNow by rememberUpdatedState(cancelCountdown)
+    val retryNow by rememberUpdatedState(retry)
+    val playerBox = remember {
+        movableContentOf<Modifier> { modifier ->
+            Box(modifier.background(Color.Black)) {
+                AndroidView(
+                    factory = {
+                        PlayerView(it).apply {
+                            this.player = player
+                            setShowNextButton(false)
+                            setShowPreviousButton(false)
+                            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> controlsShown = visibility == View.VISIBLE })
+                            setFullscreenButtonClickListener { full ->
+                                if (tabletNow) fullscreenChosen = full
+                                else pressedHold(full, fullscreenNow)?.let { hold -> screenHold.hold = hold }
+                            }
+                            // Chapter starts are marked on the time bar as small white notches.
+                            findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
+                                setAdMarkerColor(0xE6FFFFFF.toInt())
+                                setPlayedAdMarkerColor(0xE6FFFFFF.toInt())
+                            }
                         }
-                        // Chapter starts are marked on the time bar as small white notches.
-                        findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
-                            setAdMarkerColor(0xE6FFFFFF.toInt())
-                            setPlayedAdMarkerColor(0xE6FFFFFF.toInt())
-                        }
-                    }
-                },
-                update = {
-                    it.setFullscreenButtonState(fullscreen)
-                    val marks = chapters.drop(1).map { chapter -> chapter.startMs }
-                    it.setExtraAdGroupMarkers(marks.toLongArray(), BooleanArray(marks.size))
-                    // The small window and the bar have their own buttons; the player's would only cover the picture.
-                    it.useController = !pip && !mini
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
-            val message = error
-            val coming = upNext
-            when {
-                // The bar shows what went wrong beside the picture.
-                mini -> if (playback == null && message == null) {
-                    CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), color = Color.White, strokeWidth = 2.dp)
-                }
-                // The small window has room for the picture only; the playlist moves on there all the same.
-                coming != null && !pip -> UpNextCard(
-                    coming, message,
-                    onPlayNow = { queue?.let { pick(it.index + 1) } },
-                    onCancel = cancelCountdown,
-                    onRetry = retry,
+                    },
+                    update = {
+                        it.setFullscreenButtonState(fullscreenNow)
+                        val marks = chaptersNow.drop(1).map { chapter -> chapter.startMs }
+                        it.setExtraAdGroupMarkers(marks.toLongArray(), BooleanArray(marks.size))
+                        // The small window and the bar have their own buttons; the player's would only cover the picture.
+                        it.useController = !pipNow && !miniNow
+                    },
+                    onRelease = { it.player = null },
+                    modifier = Modifier.fillMaxSize(),
                 )
-                message != null -> Column(
-                    Modifier.fillMaxSize().background(Color.Black).padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = retry) { Text("다시 시도") }
+                val message = error
+                val coming = upNext
+                when {
+                    // The bar shows what went wrong beside the picture.
+                    miniNow -> if (playback == null && message == null) {
+                        CircularProgressIndicator(Modifier.align(Alignment.Center).size(24.dp), color = Color.White, strokeWidth = 2.dp)
+                    }
+                    // The small window has room for the picture only; the playlist moves on there all the same.
+                    coming != null && !pipNow -> UpNextCard(
+                        coming, message,
+                        onPlayNow = { queueNow?.let { pickNow(it.index + 1) } },
+                        onCancel = cancelCountdownNow,
+                        onRetry = retryNow,
+                    )
+                    message != null -> Column(
+                        Modifier.fillMaxSize().background(Color.Black).padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = retryNow) { Text("다시 시도") }
+                    }
+                    playback == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
                 }
-                playback == null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             }
         }
     }
@@ -593,7 +638,7 @@ fun WatchScreen(
     val downloadOptions: (suspend () -> List<DownloadOption>)? =
         if (shown.kind == ItemKind.LIVE) null else ({ platform.downloads(shown.id) })
     // Only a stream that comes in several qualities has them to pick from; a YouTube video picks by source instead.
-    val qualityMenu = if (source != null && source?.type != SourceType.PROGRESSIVE && variants.size > 1) {
+    val qualityMenu = if (playback != null && source != null && source?.type != SourceType.PROGRESSIVE && variants.size > 1) {
         QualityMenu(variants, quality, qualityLabel(quality, variants, playingHeight)) { quality = it }
     } else null
     // A time in the description or a comment jumps there; a live broadcast has nowhere to jump to.
@@ -603,7 +648,7 @@ fun WatchScreen(
         val target = linkTarget(url)
         val same = target is LinkTarget.Video && target.platform == shown.platform &&
             (target.itemId == shown.id || youtubeVideoId(target.itemId)?.let { it == youtubeVideoId(shown.id) } == true)
-        if (same) (target as LinkTarget.Video).startMs?.let { seekTo?.invoke(it) } else onLink(url)
+        if (same) target.startMs?.let { seekTo?.invoke(it) } else onLink(url)
     }
     // One connection to a broadcast's chat, kept while the phone turns between this page and full screen.
     val chat = if (shown.kind == ItemKind.LIVE && !pip) rememberChatState(platform, shown, translator) else null
@@ -697,10 +742,10 @@ fun WatchScreen(
 }
 
 @Composable
-private fun HideSystemBars(hide: Boolean) {
+internal fun HideSystemBars(hide: Boolean) {
     val view = LocalView.current
     DisposableEffect(hide) {
-        val window = (view.context as? Activity)?.window
+        val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         if (hide) {
             controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -737,7 +782,10 @@ private fun Comments(
             scope.launch {
                 try {
                     val out = translator.translate(batch)
-                    batch.zip(out).forEach { (from, to) -> translations[from] = translationOf(from, to) }
+                    batch.forEachIndexed { idx, from ->
+                        val to = out.getOrNull(idx)
+                        translations[from] = if (to != null) translationOf(from, to) else Translation.Failed("번역하지 못했습니다.")
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -748,7 +796,7 @@ private fun Comments(
         }
     }
 
-    val list = rememberLazyListState()
+    val list = remember(item.id) { LazyListState() }
     // Folded from inside a long thread, the list goes back to the comment the replies hang from.
     fun fold(index: Int) {
         replies.remove(index)
@@ -756,7 +804,7 @@ private fun Comments(
         if (list.firstVisibleItemIndex > row) scope.launch { list.scrollToItem(row) }
     }
     // A copy of a thread's bar stays at the top while its replies scroll by, and goes once they are past.
-    val pinned by remember {
+    val pinned by remember(item.id, replies, list) {
         derivedStateOf {
             pinnedThread(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, replies.mapValues { it.value.items.size })
         }
@@ -898,8 +946,8 @@ private fun Header(
             shareLink(item)?.let { link ->
                 // Partway into a video or replay, the link can start from here; otherwise it shares at once.
                 val context = LocalContext.current
-                var open by remember { mutableStateOf(false) }
-                var at by remember { mutableLongStateOf(0L) }
+                var open by remember(item.id) { mutableStateOf(false) }
+                var at by remember(item.id) { mutableLongStateOf(0L) }
                 Box {
                     Action(Icons.Outlined.Share, "공유") {
                         at = position()
@@ -916,9 +964,9 @@ private fun Header(
             }
             if (downloadOptions != null) {
                 val scope = rememberCoroutineScope()
-                var open by remember { mutableStateOf(false) }
-                var options by remember { mutableStateOf<List<DownloadOption>?>(null) }
-                var failed by remember { mutableStateOf(false) }
+                var open by remember(item.id) { mutableStateOf(false) }
+                var options by remember(item.id) { mutableStateOf<List<DownloadOption>?>(null) }
+                var failed by remember(item.id) { mutableStateOf(false) }
                 Box {
                     Action(Icons.Outlined.Download, "다운로드") {
                         open = true

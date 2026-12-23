@@ -41,7 +41,10 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         }.build()
 
     /** For work that has to finish even when the screen that started it is gone. */
-    val scope = MainScope()
+    val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.e("OpenStream", "Uncaught coroutine error", e) },
+    )
     val secrets: SecretStore by lazy { SecretStore() }
     val settings: AppSettings by lazy { AppSettings(this, secrets) }
     val library: Library by lazy { Library(this) }
@@ -64,11 +67,7 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
     val downloads: dev.openstream.download.Downloads by lazy { dev.openstream.download.Downloads(this, http, scope, ::forgetSubtitles) }
 
     val subtitleJobs: JobStore by lazy { JobStore(File(filesDir, "subtitles")) }
-    val models: ModelFiles by lazy {
-        // The speech model before 0.8.0: 160 MB nothing reads any more.
-        File(filesDir, "models/reazonspeech-k2-v2").deleteRecursively()
-        ModelFiles(File(filesDir, "models/kanaria-v1"))
-    }
+    val models: ModelFiles by lazy { ModelFiles(File(filesDir, "models/kanaria-v1")) }
     val subtitleFiles: SubtitleFiles by lazy { SubtitleFiles(this, subtitleJobs) }
 
     // The key is looked up when the translation starts, not when the job does: a key saved while a long video is
@@ -98,11 +97,10 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
                 ?: SubtitleJob(key, title, createdAt = System.currentTimeMillis())
             subtitleJobs.put(job)
             val chargingOnly = settings.subtitlesChargingOnly.value
-            enqueueSubtitles(this@App, chargingOnly)
             if (!subtitleFiles.lastingAccess(uri)) {
                 pipeline.extractNow(job)
-                enqueueSubtitles(this@App, chargingOnly)
             }
+            enqueueSubtitles(this@App, chargingOnly)
         }
     }
 
@@ -122,10 +120,17 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
      * published SRT is written over when the new one is done.
      */
     fun remakeSubtitles(uri: Uri, title: String) {
-        val key = uri.toString()
-        if (subtitleJobs.get(key)?.stage != Stage.DONE) return
-        listOf("transcript.json", "ko.srt").forEach { File(subtitleJobs.dir(key), it).delete() }
-        queueSubtitles(uri, title)
+        scope.launch(Dispatchers.IO) {
+            val key = uri.toString()
+            if (subtitleJobs.get(key)?.stage != Stage.DONE) return@launch
+            listOf("transcript.json", "ko.srt").forEach { File(subtitleJobs.dir(key), it).delete() }
+            val job = subtitleJobs.get(key)?.copy(stage = Stage.QUEUED, progress = 0f, error = null)
+                ?: SubtitleJob(key, title, createdAt = System.currentTimeMillis())
+            subtitleJobs.put(job)
+            val chargingOnly = settings.subtitlesChargingOnly.value
+            if (!subtitleFiles.lastingAccess(uri)) pipeline.extractNow(job)
+            enqueueSubtitles(this@App, chargingOnly)
+        }
     }
 
     /** Jobs that stopped for want of a (working) API key go on once one is saved. */
@@ -161,6 +166,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // The speech model before 0.8.0: 160 MB nothing reads any more, cleaned off the main thread.
+        scope.launch(Dispatchers.IO) { File(filesDir, "models/reazonspeech-k2-v2").deleteRecursively() }
         // Keeps the background check registered across updates and restarts; it does nothing when the switch is off.
         if (settings.notifyUpdates.value) dev.openstream.notify.scheduleUpdates(this, true)
         // Only a key saved from now on counts; the one there at start has already had its chance.

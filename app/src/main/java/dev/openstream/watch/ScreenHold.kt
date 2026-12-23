@@ -2,6 +2,7 @@ package dev.openstream.watch
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.provider.Settings
 import android.view.OrientationEventListener
@@ -13,6 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** Which way the full-screen button holds the screen, until the phone itself is turned that way. */
 enum class Hold { LANDSCAPE, PORTRAIT }
@@ -62,16 +69,18 @@ fun rememberScreenHold(): ScreenHold {
     val context = LocalContext.current
     val state = remember { ScreenHold() }
     val hold = state.hold
-    LaunchedEffect(hold) { (context as? Activity)?.requestedOrientation = orientationOf(hold) }
+    LaunchedEffect(hold) { context.findActivity()?.requestedOrientation = orientationOf(hold) }
     DisposableEffect(hold) {
         if (hold == null) return@DisposableEffect onDispose {}
         val sensor = object : OrientationEventListener(context) {
             override fun onOrientationChanged(angle: Int) {
+                val current = state.hold ?: return
                 val sideways = phoneTurn(angle) ?: return
-                state.hold = holdAfterTurn(state.hold, sideways, autoRotate(context))
+                if ((current == Hold.LANDSCAPE) != sideways) return
+                state.hold = holdAfterTurn(current, sideways, autoRotate(context))
             }
         }
-        sensor.enable()
+        if (sensor.canDetectOrientation()) sensor.enable()
         onDispose { sensor.disable() }
     }
     return state

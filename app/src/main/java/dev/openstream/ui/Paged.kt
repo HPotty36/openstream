@@ -12,7 +12,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +23,7 @@ import dev.openstream.platform.Page
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +40,7 @@ class Paged<T>(private val scope: CoroutineScope, private val load: suspend (Str
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var ended by mutableStateOf(false); private set
+    var pageCount by mutableIntStateOf(0); private set
     /** What the platform said about an empty list, such as a region hiding it. */
     var note by mutableStateOf<String?>(null); private set
     private var next: String? = null
@@ -44,7 +48,7 @@ class Paged<T>(private val scope: CoroutineScope, private val load: suspend (Str
     private val turn = Mutex()
 
     fun loadMore() {
-        if (loading || ended) return
+        if (loading || ended || !scope.isActive) return
         // Set before the launch, so a second call in the same frame does not queue another page.
         loading = true
         scope.launch { more() }
@@ -64,6 +68,7 @@ class Paged<T>(private val scope: CoroutineScope, private val load: suspend (Str
             next = page.next
             note = page.note
             ended = page.next == null
+            pageCount++
             page.items.isNotEmpty()
         } catch (e: CancellationException) {
             throw e
@@ -99,6 +104,7 @@ fun errorText(e: Throwable): String = when (e) {
 /** The last row of a paged list: loads the next page when it scrolls into view. */
 @Composable
 fun <T> PagedFooter(paged: Paged<T>, empty: String, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
     Column(
         modifier.fillMaxWidth().padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -108,7 +114,7 @@ fun <T> PagedFooter(paged: Paged<T>, empty: String, modifier: Modifier = Modifie
         when {
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = paged::loadMore) { Text("다시 시도") }
+                TextButton(onClick = { scope.launch { paged.more() } }) { Text("다시 시도") }
             }
             // A note can run to two lines, so it keeps off the edges and stays centered.
             paged.ended -> if (paged.items.isEmpty()) {
@@ -122,7 +128,9 @@ fun <T> PagedFooter(paged: Paged<T>, empty: String, modifier: Modifier = Modifie
             }
             else -> {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                LaunchedEffect(paged.items.size) { paged.loadMore() }
+                LaunchedEffect(paged, paged.pageCount) {
+                    if (!paged.ended && paged.error == null) paged.more()
+                }
             }
         }
     }

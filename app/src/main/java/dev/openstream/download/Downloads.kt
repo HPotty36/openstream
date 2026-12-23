@@ -59,43 +59,50 @@ class Downloads(
     private val onDeleted: (Uri) -> Unit = {},
 ) {
     val tasks = mutableStateListOf<DownloadTask>()
+    private val thumbnails = android.util.LruCache<Uri, android.graphics.Bitmap>(64)
 
     /** [renewal] gives fresh addresses for streams the server turns away partway; null where there are none. */
     fun start(item: StreamItem, option: DownloadOption, renewal: StreamRenewal? = null) {
         val task = DownloadTask(item.title, option.label)
         tasks.add(0, task)
-        scope.launch(Dispatchers.IO) {
+        scope.launch {
             val dir = File(context.cacheDir, "download").apply { mkdirs() }
             val id = UUID.randomUUID().toString()
             val audio = File(dir, "$id.m4a")
             val video = File(dir, "$id.video")
             val joined = File(dir, "$id.mp4")
             try {
-                val name = item.title.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().take(120).ifEmpty { "video" }
-                val sound = option.audioUrl
-                val agent = option.userAgent ?: USER_AGENT
-                if (option.fileUrl != null) {
-                    fetch(option.fileUrl, joined, agent, renewal) { task.progress = it }
-                    publish(joined, "$name.mp4", "video/mp4")
-                } else if (sound == null) {
-                    throw IllegalStateException("nothing to fetch")
-                } else if (option.videoUrl == null) {
-                    fetch(sound, audio, agent, renewal) { task.progress = it }
-                    publish(audio, "$name.m4a", "audio/mp4")
-                } else {
-                    fetch(sound, audio, agent, renewal) { task.progress = it * 0.1f }
-                    fetch(option.videoUrl, video, agent, renewal) { task.progress = 0.1f + it * 0.85f }
-                    join(video, audio, joined)
-                    publish(joined, "$name.mp4", "video/mp4")
+                withContext(Dispatchers.IO) {
+                    val name = item.title.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().take(120).ifEmpty { "video" }
+                    val sound = option.audioUrl
+                    val agent = option.userAgent ?: USER_AGENT
+                    val report: (Float) -> Unit = { p -> scope.launch(Dispatchers.Main.immediate) { task.progress = p } }
+                    if (option.fileUrl != null) {
+                        fetch(option.fileUrl, joined, agent, renewal, report)
+                        store(joined, "$name.mp4", "video/mp4")
+                    } else if (sound == null) {
+                        throw IllegalStateException("nothing to fetch")
+                    } else if (option.videoUrl == null) {
+                        fetch(sound, audio, agent, renewal, report)
+                        store(audio, "$name.m4a", "audio/mp4")
+                    } else {
+                        fetch(sound, audio, agent, renewal) { report(it * 0.1f) }
+                        fetch(option.videoUrl, video, agent, renewal) { report(0.1f + it * 0.85f) }
+                        join(video, audio, joined)
+                        store(joined, "$name.mp4", "video/mp4")
+                    }
                 }
                 task.progress = 1f
                 task.finished = true
+                version++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 task.error = if (e is IOException) "받지 못했습니다. 네트워크를 확인하세요." else "파일을 만들지 못했습니다."
             } finally {
-                listOf(audio, video, joined).forEach { it.delete() }
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    listOf(audio, video, joined).forEach { it.delete() }
+                }
             }
         }
     }
@@ -122,10 +129,17 @@ class Downloads(
                 val (used, opened) = renewal?.open(address, refused = { it is TurnedAway }, open = ::piece) ?: (address to piece(address))
                 address = used
                 opened.use { response ->
+                    if (response.code == 416 && offset > 0) {
+                        total = offset
+                        return@use
+                    }
                     if (response.code != 206 && response.code != 200) throw IOException("HTTP ${response.code}")
-                    if (total < 0) {
-                        total = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                            ?: response.body.contentLength()
+                    val bodyLength = response.body.contentLength()
+                    if (response.code == 206 && total < 0) {
+                        val rangeTotal = response.header("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull()
+                        if (rangeTotal != null && rangeTotal > 0) total = rangeTotal
+                    } else if (response.code == 200 && bodyLength > 0) {
+                        total = bodyLength
                     }
                     val input = response.body.byteStream()
                     var got = 0L
@@ -138,8 +152,12 @@ class Downloads(
                     }
                     if (got == 0L) throw IOException("empty piece")
                     offset += got
-                    // A server that ignores the range sends everything in one answer.
-                    if (response.code == 200) total = offset
+                    if (response.code == 200) {
+                        if (bodyLength > 0 && got != bodyLength) throw IOException("truncated response")
+                        total = offset
+                    } else if (total < 0 && got < PIECE) {
+                        total = offset
+                    }
                 }
             }
         }
@@ -147,9 +165,16 @@ class Downloads(
 
     /** Puts the picture stream and the sound stream into one MP4 without re-encoding either. */
     private fun join(video: File, audio: File, target: File) {
-        val muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val extractors = listOf(video, audio).map { MediaExtractor().apply { setDataSource(it.path); selectTrack(0) } }
+        var muxer: MediaMuxer? = null
+        val extractors = mutableListOf<MediaExtractor>()
         try {
+            muxer = MediaMuxer(target.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            for (file in listOf(video, audio)) {
+                val extractor = MediaExtractor()
+                extractors += extractor
+                extractor.setDataSource(file.path)
+                extractor.selectTrack(0)
+            }
             val formats = extractors.map { it.getTrackFormat(0) }
             val tracks = formats.map(muxer::addTrack)
             muxer.start()
@@ -170,8 +195,8 @@ class Downloads(
             }
             muxer.stop()
         } finally {
-            extractors.forEach { it.release() }
-            muxer.release()
+            extractors.forEach { runCatching { it.release() } }
+            runCatching { muxer?.release() }
         }
     }
 
@@ -216,12 +241,17 @@ class Downloads(
     }
 
     /** A still from the file, made by Android; null for sound-only files and on Android 9 and older. */
-    suspend fun thumbnail(file: SavedFile): android.graphics.Bitmap? = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || file.audioOnly) null
-        else runCatching { context.contentResolver.loadThumbnail(file.uri, android.util.Size(480, 270), null) }.getOrNull()
+    suspend fun thumbnail(file: SavedFile): android.graphics.Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || file.audioOnly) return null
+        thumbnails.get(file.uri)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.loadThumbnail(file.uri, android.util.Size(480, 270), null) }.getOrNull()
+                ?.also { thumbnails.put(file.uri, it) }
+        }
     }
 
     suspend fun delete(file: SavedFile) {
+        thumbnails.remove(file.uri)
         withContext(Dispatchers.IO) {
             runCatching {
                 if (file.uri.scheme == "file") File(file.uri.path!!).delete()
@@ -229,21 +259,16 @@ class Downloads(
             }
             onDeleted(file.uri)
         }
-        version++
-    }
-
-    private fun publish(file: File, name: String, mime: String) {
-        try {
-            store(file, name, mime)
-        } finally {
-            version++
-        }
+        withContext(Dispatchers.Main.immediate) { version++ }
     }
 
     private fun store(file: File, name: String, mime: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             // Before Android 10 the shared Download folder needs a permission; the app's own folder does not.
-            file.copyTo(File(context.getExternalFilesDir("download"), name), overwrite = true)
+            val dir = context.getExternalFilesDir("download") ?: throw IOException("no external download dir")
+            dir.mkdirs()
+            val target = uniqueFile(dir, name)
+            file.copyTo(target, overwrite = false)
             return
         }
         val resolver = context.contentResolver
@@ -261,5 +286,18 @@ class Downloads(
             resolver.delete(uri, null, null)
             throw e
         }
+    }
+
+    private fun uniqueFile(dir: File, name: String): File {
+        var candidate = File(dir, name)
+        if (!candidate.exists()) return candidate
+        val base = name.substringBeforeLast('.', name)
+        val ext = if ('.' in name) ".${name.substringAfterLast('.')}" else ""
+        var n = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "$base ($n)$ext")
+            n++
+        }
+        return candidate
     }
 }

@@ -3,10 +3,12 @@
 package dev.openstream.subtitles
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
@@ -15,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -24,8 +27,10 @@ const val SAMPLE_RATE = 16000
 /** Turns interleaved 16-bit sound of any rate and channel count into mono at 16 kHz, piece by piece. */
 class MonoResampler(inputRate: Int, private val channels: Int) {
     private val chain: List<AudioProcessor>
+    private var inputBuf: ByteBuffer = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder())
 
     init {
+        require(channels > 0) { "channels must be positive: $channels" }
         val processors = mutableListOf<AudioProcessor>()
         if (inputRate != SAMPLE_RATE) {
             val sonic = SonicAudioProcessor()
@@ -37,7 +42,11 @@ class MonoResampler(inputRate: Int, private val channels: Int) {
         chain = processors
     }
 
-    fun process(pcm: ShortArray): ShortArray = run(bytesOf(toMono(pcm)), end = false)
+    fun process(pcm: ShortArray): ShortArray {
+        val mono = toMono(pcm)
+        if (chain.isEmpty()) return mono
+        return run(bytesOf(mono), end = false)
+    }
 
     // The channels are averaged; Media3's mixing processor keeps its matrices in an Android-only map.
     private fun toMono(pcm: ShortArray): ShortArray {
@@ -50,7 +59,7 @@ class MonoResampler(inputRate: Int, private val channels: Int) {
     }
 
     /** What is still held back at the end of the sound. */
-    fun finish(): ShortArray = run(null, end = true)
+    fun finish(): ShortArray = if (chain.isEmpty()) ShortArray(0) else run(null, end = true)
 
     private fun run(input: ByteBuffer?, end: Boolean): ShortArray {
         var data = input ?: ByteBuffer.allocate(0)
@@ -82,9 +91,14 @@ class MonoResampler(inputRate: Int, private val channels: Int) {
     }
 
     private fun bytesOf(pcm: ShortArray): ByteBuffer {
-        val buffer = ByteBuffer.allocateDirect(pcm.size * 2).order(ByteOrder.nativeOrder())
-        buffer.asShortBuffer().put(pcm)
-        return buffer
+        val needed = pcm.size * 2
+        if (inputBuf.capacity() < needed) {
+            inputBuf = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
+        }
+        inputBuf.clear()
+        inputBuf.limit(needed)
+        inputBuf.asShortBuffer().put(pcm)
+        return inputBuf
     }
 }
 
@@ -109,6 +123,7 @@ class AudioExtractor(private val context: Context) {
             BufferedOutputStream(part.outputStream(), 1 shl 16).use { sink ->
                 val info = MediaCodec.BufferInfo()
                 var resampler: MonoResampler? = null
+                var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
                 var inputDone = false
                 while (true) {
                     ensureActive()
@@ -120,24 +135,28 @@ class AudioExtractor(private val context: Context) {
                                 decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                 inputDone = true
                             } else {
-                                decoder.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
-                                if (durationUs > 0) progress((extractor.sampleTime.toFloat() / durationUs).coerceIn(0f, 1f))
+                                val sampleTime = extractor.sampleTime.coerceAtLeast(0L)
+                                decoder.queueInputBuffer(index, 0, size, sampleTime, 0)
+                                if (durationUs > 0) progress((sampleTime.toFloat() / durationUs).coerceIn(0f, 1f))
                                 extractor.advance()
                             }
                         }
                     }
                     val index = decoder.dequeueOutputBuffer(info, 10_000)
                     if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        resampler?.let { write(sink, it.finish()) }
                         val f = decoder.outputFormat
+                        pcmEncoding = pcmEncodingOf(f)
                         resampler = MonoResampler(f.getInteger(MediaFormat.KEY_SAMPLE_RATE), f.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
                     } else if (index >= 0) {
                         if (info.size > 0) {
                             val buffer = decoder.getOutputBuffer(index)!!.order(ByteOrder.nativeOrder())
                             buffer.position(info.offset).limit(info.offset + info.size)
-                            val pcm = ShortArray(info.size / 2).also { buffer.asShortBuffer().get(it) }
                             val r = resampler ?: decoder.outputFormat.let {
+                                pcmEncoding = pcmEncodingOf(it)
                                 MonoResampler(it.getInteger(MediaFormat.KEY_SAMPLE_RATE), it.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
                             }.also { resampler = it }
+                            val pcm = decodePcm16(buffer, info.size, pcmEncoding)
                             write(sink, r.process(pcm))
                         }
                         decoder.releaseOutputBuffer(index, false)
@@ -156,6 +175,23 @@ class AudioExtractor(private val context: Context) {
             runCatching { codec?.release() }
             extractor.release()
         }
+    }
+
+    private fun pcmEncodingOf(format: MediaFormat): Int =
+        if (Build.VERSION.SDK_INT >= 24 && format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+            format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+        } else {
+            AudioFormat.ENCODING_PCM_16BIT
+        }
+
+    private fun decodePcm16(buffer: ByteBuffer, size: Int, encoding: Int): ShortArray = when (encoding) {
+        AudioFormat.ENCODING_PCM_16BIT -> ShortArray(size / 2).also { buffer.asShortBuffer().get(it) }
+        AudioFormat.ENCODING_PCM_FLOAT -> {
+            val floats = FloatArray(size / 4).also { buffer.asFloatBuffer().get(it) }
+            ShortArray(floats.size) { i -> (floats[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).roundToInt().toShort() }
+        }
+        AudioFormat.ENCODING_PCM_8BIT -> ShortArray(size) { ((buffer.get().toInt() and 0xff) - 128 shl 8).toShort() }
+        else -> throw IOException("unsupported PCM encoding: $encoding")
     }
 
     private fun write(sink: BufferedOutputStream, samples: ShortArray) {

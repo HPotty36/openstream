@@ -31,10 +31,30 @@ suspend fun translateLines(
         val part = lines.subList(from, to)
         val before = lines.subList(maxOf(0, from - context), from).map { it.text }
         val answers = translate(part.map { it.text }, before)
-        if ((answers.size != part.size || answers.any(::untranslated)) && part.size > 1) {
+        if (answers.size != part.size && part.size > 1) {
             val middle = (from + to) / 2
             ask(from, middle)
             ask(middle, to)
+            return
+        }
+        if (answers.size == part.size && answers.any(::untranslated) && part.size > 1) {
+            if (answers.all(::untranslated)) {
+                val middle = (from + to) / 2
+                ask(from, middle)
+                ask(middle, to)
+                return
+            }
+            val fixed = answers.toMutableList()
+            for (i in part.indices) {
+                if (!untranslated(fixed[i])) continue
+                val lineIndex = from + i
+                val singleBefore = lines.subList(maxOf(0, lineIndex - context), lineIndex).map { it.text }
+                val retried = translate(listOf(part[i].text), singleBefore)
+                fixed[i] = if (retried.size == 1) retried[0] else retried.joinToString(" ")
+            }
+            part.zip(fixed).forEach { (line, ko) -> if (ko.isNotBlank() && !untranslated(ko)) cues += Cue(line.startMs, line.endMs, ko.trim()) }
+            done += part.size
+            onBatch(done)
             return
         }
         val fitted = if (answers.size == part.size) answers else listOf(answers.joinToString(" "))
@@ -46,6 +66,13 @@ suspend fun translateLines(
     return cues
 }
 
-/** Kana in an answer: it is still Japanese. The middle dot ・ is left alone, as Korean writes it too. */
-private fun untranslated(text: String) =
-    text.any { it in 'ぁ'..'ゟ' || it in '゠'..'ヺ' || it in 'ー'..'ヿ' || it in 'ｦ'..'ﾟ' }
+/** Kana or CJK ideographs in an answer: it is still Japanese/Chinese. The middle dot ・ is left alone. */
+private fun untranslated(text: String) = text.any {
+    it in 'ぁ'..'ゟ' ||
+        it in '゠'..'ヺ' ||
+        it in 'ー'..'ヿ' ||
+        it in 'ｦ'..'ﾟ' ||
+        it in '\u4E00'..'\u9FFF' ||
+        it in '\u3400'..'\u4DBF' ||
+        it in '\uF900'..'\uFAFF'
+}

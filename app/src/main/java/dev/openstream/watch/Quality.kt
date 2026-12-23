@@ -37,11 +37,11 @@ fun variantsOf(tracks: Tracks): List<Variant> = variantsOf(
     },
 )
 
-/** The variant the menu marks; none for [QualityChoice.Auto]. */
+/** The variant the menu marks; none for [QualityChoice.Auto] or a fixed pick absent from the current stream. */
 fun chosenVariant(choice: QualityChoice, variants: List<Variant>): Variant? = when (choice) {
     QualityChoice.Best -> variants.firstOrNull()
     QualityChoice.Auto -> null
-    is QualityChoice.Fixed -> choice.variant
+    is QualityChoice.Fixed -> choice.variant.takeIf { variants.isEmpty() || it in variants }
 }
 
 /** The words on the quality button. */
@@ -57,8 +57,10 @@ fun Player.applyQuality(choice: QualityChoice) {
         is QualityChoice.Fixed -> {
             params.setForceHighestSupportedBitrate(false)
             currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.firstNotNullOfOrNull { group ->
-                (0 until group.length).firstOrNull { group.getTrackFormat(it).variant() == choice.variant }
-                    ?.let { TrackSelectionOverride(group.mediaTrackGroup, it) }
+                val matching = (0 until group.length).filter {
+                    group.isTrackSupported(it) && group.getTrackFormat(it).variant() == choice.variant
+                }
+                matching.takeIf { it.isNotEmpty() }?.let { TrackSelectionOverride(group.mediaTrackGroup, it) }
             }?.let(params::addOverride)
         }
     }

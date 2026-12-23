@@ -37,8 +37,17 @@ fun keyOf(uri: String): String =
 internal fun File.writeAtomically(text: String) {
     parentFile?.mkdirs()
     val part = File(parentFile, "$name.part")
-    part.writeText(text)
-    Files.move(part.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    try {
+        part.writeText(text)
+        try {
+            Files.move(part.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(part.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } catch (e: Throwable) {
+        part.delete()
+        throw e
+    }
 }
 
 private val RUNNING = setOf(Stage.QUEUED, Stage.PREPARING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)
@@ -68,6 +77,22 @@ class JobStore(private val root: File) {
     @Synchronized fun update(uri: String, change: (SubtitleJob) -> SubtitleJob): SubtitleJob? {
         val job = _jobs.value[uri] ?: return null
         return change(job).also(::put)
+    }
+
+    /** Updates in memory even if persisting to disk fails (e.g. ENOSPC), so failure state is never lost. */
+    @Synchronized fun updateBestEffort(uri: String, change: (SubtitleJob) -> SubtitleJob): SubtitleJob? {
+        val job = _jobs.value[uri] ?: return null
+        val updated = change(job)
+        runCatching { File(dir(updated.uri), "job.json").writeAtomically(updated.toJson()) }
+        _jobs.value = _jobs.value + (updated.uri to updated)
+        return updated
+    }
+
+    /** Atomically writes an artifact inside the job folder only while the job still exists in the store. */
+    @Synchronized fun writeFile(uri: String, name: String, text: String): Boolean {
+        if (uri !in _jobs.value) return false
+        File(dir(uri), name).writeAtomically(text)
+        return true
     }
 
     /**

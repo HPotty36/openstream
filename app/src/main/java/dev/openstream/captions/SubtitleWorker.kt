@@ -48,7 +48,7 @@ fun enqueueSubtitles(context: Context, chargingOnly: Boolean, policy: ExistingWo
  */
 fun restartSubtitles(context: Context, chargingOnly: Boolean) {
     val jobs = (context.applicationContext as App).subtitleJobs
-    if (!jobs.busy() && jobs.next() != null) enqueueSubtitles(context, chargingOnly, ExistingWorkPolicy.REPLACE)
+    if (!SubtitleWorker.running && jobs.next() != null) enqueueSubtitles(context, chargingOnly, ExistingWorkPolicy.REPLACE)
 }
 
 /** Works through the queue one video at a time, with a notification showing where it is. */
@@ -58,6 +58,7 @@ class SubtitleWorker(context: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val app = applicationContext as App
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "자막 만들기", NotificationManager.IMPORTANCE_LOW))
+        running = true
         try {
             while (true) {
                 val job = app.subtitleJobs.next() ?: break
@@ -69,7 +70,7 @@ class SubtitleWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                     }
                     try {
-                        app.pipeline.run(job)
+                        app.pipeline.run(job, existingOnly = true)
                     } finally {
                         shown.cancel()
                     }
@@ -77,6 +78,7 @@ class SubtitleWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 app.subtitleJobs.get(job.uri)?.takeIf { it.stage == Stage.DONE }?.let(::notifyDone)
             }
         } finally {
+            running = false
             // Without a foreground service the progress notification is the app's own and would stay behind.
             manager.cancel(PROGRESS_ID)
         }
@@ -121,7 +123,12 @@ class SubtitleWorker(context: Context, params: WorkerParameters) : CoroutineWork
             .setContentIntent(open(id, job))
             .setAutoCancel(true)
             .build()
-        manager.notify(id, notification)
+        manager.notify(DONE_TAG, id, notification)
+    }
+
+    companion object {
+        private const val DONE_TAG = "subtitles_done"
+        @Volatile var running = false
     }
 
     /** Opens the app; with a job, passes its key so MainActivity opens only known jobs. */
