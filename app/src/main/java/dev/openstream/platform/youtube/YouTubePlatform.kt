@@ -20,9 +20,10 @@ import dev.openstream.platform.Source
 import dev.openstream.platform.SourceType
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
+import dev.openstream.platform.executeCancellable
+import dev.openstream.platform.readStringBounded
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -63,6 +64,13 @@ private typealias ExtractorPage = org.schabi.newpipe.extractor.Page
 
 private val KOREAN = Localization("ko")
 private val KOREA = ContentCountry("KR")
+private const val MAX_PAGES = 1500
+private const val MAX_CACHED_INFO = 100
+private const val INFO_TTL_MS = 15 * 60_000L
+private val YOUTUBE_ERROR_REASON = Regex("Got error[^\"]*\"(.+)\"", RegexOption.DOT_MATCHES_ALL)
+private val HTML_BR = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+
+private class CachedInfo<T>(val value: T, val cachedAt: Long)
 
 /** YouTube through NewPipeExtractor. Items and channels are identified by their address. */
 class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
@@ -70,8 +78,14 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     private val service get() = ServiceList.YouTube
     /** The extractor's page objects, kept here so the rest of the app only passes a short token around. */
-    private val pages = ConcurrentHashMap<String, ExtractorPage>()
-    private val channels = ConcurrentHashMap<String, ChannelInfo>()
+    private val pagesLock = Any()
+    private val pages = object : LinkedHashMap<String, ExtractorPage>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ExtractorPage>?): Boolean = size > MAX_PAGES
+    }
+    private val channelsLock = Any()
+    private val channels = object : LinkedHashMap<String, CachedInfo<ChannelInfo>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedInfo<ChannelInfo>>?): Boolean = size > MAX_CACHED_INFO
+    }
 
     init {
         NewPipe.init(OkHttpDownloader(client), KOREAN, KOREA)
@@ -89,10 +103,13 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     private fun token(page: ExtractorPage?): String? {
         if (!ExtractorPage.isValid(page)) return null
-        return UUID.randomUUID().toString().also { pages[it] = page!! }
+        val key = UUID.randomUUID().toString()
+        synchronized(pagesLock) { pages[key] = page!! }
+        return key
     }
 
-    private fun page(token: String): ExtractorPage = pages[token] ?: throw IOException("page expired")
+    private fun page(token: String): ExtractorPage =
+        synchronized(pagesLock) { pages[token] } ?: throw IOException("page expired")
 
     override suspend fun search(query: String, page: String?): Page<SearchResult> = withContext(Dispatchers.IO) {
         val extractor = service.getSearchExtractor(service.searchQHFactory.fromQuery(query, listOf("all"), "")).inKorean()
@@ -111,10 +128,15 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
         else -> null
     }
 
-    private fun channelInfo(channelId: String): ChannelInfo =
-        channels.getOrPut(channelId) {
-            ChannelInfo.getInfo(service.getChannelExtractor(channelId).inKorean().also { it.fetchPage() })
+    private fun channelInfo(channelId: String): ChannelInfo {
+        val now = System.currentTimeMillis()
+        synchronized(channelsLock) {
+            channels[channelId]?.takeIf { now - it.cachedAt < INFO_TTL_MS }?.let { return it.value }
         }
+        val info = ChannelInfo.getInfo(service.getChannelExtractor(channelId).inKorean().also { it.fetchPage() })
+        synchronized(channelsLock) { channels[channelId] = CachedInfo(info, System.currentTimeMillis()) }
+        return info
+    }
 
     override suspend fun channel(channelId: String): Channel = withContext(Dispatchers.IO) {
         val info = channelInfo(channelId)
@@ -171,14 +193,24 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
         Page(playlists, token(next))
     }
 
-    private val playlists = ConcurrentHashMap<String, PlaylistInfo>()
+    private val playlistsLock = Any()
+    private val playlists = object : LinkedHashMap<String, CachedInfo<PlaylistInfo>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedInfo<PlaylistInfo>>?): Boolean = size > MAX_CACHED_INFO
+    }
 
     // The first page comes with the playlist's own details, so one answer serves both.
-    private fun playlistInfo(url: String): PlaylistInfo =
-        playlists.getOrPut(url) { PlaylistInfo.getInfo(service.getPlaylistExtractor(url).inKorean().also { it.fetchPage() }) }
+    private fun playlistInfo(url: String): PlaylistInfo {
+        val now = System.currentTimeMillis()
+        synchronized(playlistsLock) {
+            playlists[url]?.takeIf { now - it.cachedAt < INFO_TTL_MS }?.let { return it.value }
+        }
+        val info = PlaylistInfo.getInfo(service.getPlaylistExtractor(url).inKorean().also { it.fetchPage() })
+        synchronized(playlistsLock) { playlists[url] = CachedInfo(info, System.currentTimeMillis()) }
+        return info
+    }
 
     override suspend fun playlist(playlist: Playlist): Playlist = withContext(Dispatchers.IO) {
-        playlists.remove(playlist.id)
+        synchronized(playlistsLock) { playlists.remove(playlist.id) }
         val info = playlistInfo(playlist.id)
         playlist.copy(
             title = info.name ?: playlist.title,
@@ -201,9 +233,9 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
         val channelId = youtubeChannelId(channel.id) ?: return@withContext fromPage(channel)
         val request = okhttp3.Request.Builder().url("https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
             .header("User-Agent", USER_AGENT).build()
-        val xml = client.newCall(request).execute().use { response ->
+        val xml = client.executeCancellable(request).use { response ->
             when {
-                response.isSuccessful -> response.body.string()
+                response.isSuccessful -> response.body.readStringBounded()
                 // No feed: the channel is gone, or has no feed for some other reason. Its page tells which.
                 response.code == 404 -> null
                 else -> throw PlatformException("YouTube가 응답하지 않습니다 (HTTP ${response.code}).")
@@ -253,7 +285,8 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
         // H.264 in MP4 only: it goes up to 1080p, and the phone can join it with the sound without re-encoding.
         val videos = info.videoOnlyStreams
             .filter { it.playable() && it.format == MediaFormat.MPEG_4 && it.codec?.startsWith("avc1") == true }
-            .sortedByDescending { it.height }.distinctBy { it.height }
+            .sortedWith(compareByDescending<VideoStream> { it.height }.thenByDescending { it.fps }.thenByDescending { it.bitrate })
+            .distinctBy { it.height }
         videos.map { DownloadOption("${it.height}p", it.content, audio.content) } +
             DownloadOption("오디오만", null, audio.content)
     }
@@ -269,9 +302,12 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
             .sortedWith(compareBy<AudioStream> { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
                 .thenBy { it.averageBitrate })
             .lastOrNull()
+        val qualityOrder = compareByDescending<VideoStream> { it.height }.thenByDescending { it.fps }.thenByDescending { it.bitrate }
         val separate = if (audio == null) emptyList() else info.videoOnlyStreams.filter { it.playable() }
+            .sortedWith(qualityOrder)
             .map { Source(it.content, SourceType.PROGRESSIVE, it.height, it.fps, audioUrl = audio.content) }
         val muxed = info.videoStreams.filter { it.playable() }
+            .sortedWith(qualityOrder)
             .map { Source(it.content, SourceType.PROGRESSIVE, it.height, it.fps) }
         // One entry per height: the separate stream when there is one, since those go higher and look better.
         val byHeight = (separate + muxed).filter { it.height != null }.distinctBy { it.height }
@@ -284,7 +320,8 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     override suspend fun comments(itemId: String, page: String?): Page<Comment> = withContext(Dispatchers.IO) {
         if (page == null) {
-            val info = CommentsInfo.getInfo(service, itemId)
+            val extractor = service.getCommentsExtractor(itemId).inKorean().also { it.fetchPage() }
+            val info = CommentsInfo.getInfo(extractor)
             Page(info.relatedItems.map { it.toComment() }, token(info.nextPage))
         } else {
             replies(itemId, page)
@@ -292,7 +329,7 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
     }
 
     override suspend fun replies(itemId: String, page: String): Page<Comment> = withContext(Dispatchers.IO) {
-        val more = CommentsInfo.getMoreItems(service, itemId, page(page))
+        val more = service.getCommentsExtractor(itemId).inKorean().getPage(page(page))
         Page(more.items.map { it.toComment() }, token(more.nextPage))
     }
 
@@ -355,7 +392,7 @@ fun parseFeed(xml: String, channel: Channel): List<StreamItem> =
  * in Korean since the requests ask for Korean. Null when the error carries none.
  */
 fun youtubeReason(e: ContentNotAvailableException): String? =
-    e.message?.let { Regex("Got error[^\"]*\"(.+)\"", RegexOption.DOT_MATCHES_ALL).find(it)?.groupValues?.get(1)?.trim() }
+    e.message?.let { YOUTUBE_ERROR_REASON.find(it)?.groupValues?.get(1)?.trim() }
         ?.takeIf { it.isNotEmpty() }
 
 /** Why a channel cannot be shown, in YouTube's words when it gave some. */
@@ -366,5 +403,5 @@ private fun List<Image>.best(): String? = maxByOrNull { it.height }?.url
 private fun Description.plain(): String {
     val text = content.orEmpty()
     if (type != Description.Type.HTML) return text
-    return Jsoup.parse(text.replace(Regex("<br\\s*/?>"), "\n")).wholeText().trim()
+    return Jsoup.parse(text.replace(HTML_BR, "\n")).wholeText().trim()
 }

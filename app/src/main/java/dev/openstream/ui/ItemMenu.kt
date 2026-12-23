@@ -21,11 +21,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -40,7 +40,6 @@ import dev.openstream.platform.StreamItem
 import dev.openstream.share.share
 import dev.openstream.share.shareLink
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /** What the menu of a video in a list can do; the app supplies it once, at the top. */
 class ItemActions(
@@ -57,11 +56,23 @@ val LocalItemActions = staticCompositionLocalOf<ItemActions?> { null }
 @Composable
 fun ItemMenu(item: StreamItem, actions: ItemActions, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val later by produceState<Boolean?>(null, item) { value = actions.isLater(item) }
-    var picking by remember { mutableStateOf(false) }
-    var options by remember { mutableStateOf<List<DownloadOption>?>(null) }
-    var failed by remember { mutableStateOf(false) }
+    var picking by remember(item) { mutableStateOf(false) }
+    var options by remember(item) { mutableStateOf<List<DownloadOption>?>(null) }
+    var failed by remember(item) { mutableStateOf(false) }
+    LaunchedEffect(picking, item) {
+        if (!picking) return@LaunchedEffect
+        options = null
+        failed = false
+        options = try {
+            actions.downloadOptions(item)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            null
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Text(
@@ -84,16 +95,6 @@ fun ItemMenu(item: StreamItem, actions: ItemActions, onDismiss: () -> Unit) {
                 // A live broadcast has no file to save.
                 if (item.kind != ItemKind.LIVE) MenuRow(Icons.Outlined.Download, "다운로드") {
                     picking = true
-                    scope.launch {
-                        options = try {
-                            actions.downloadOptions(item)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            failed = true
-                            null
-                        }
-                    }
                 }
                 shareLink(item)?.let { link -> MenuRow(Icons.Outlined.Share, "공유") { context.share(link, item.title); onDismiss() } }
             } else {

@@ -39,6 +39,8 @@ fun trimmed(text: String, marks: List<ChatEmote>): Pair<String, List<ChatEmote>>
         .filter { it.range.first >= 0 && it.range.last < result.length }
 }
 
+private val WHITESPACE = Regex("\\s+")
+
 /** The words of a message without its emotes, for translating: an emote-only message has none. */
 val ChatMessage.words: String
     get() = if (emotes.isEmpty()) text else buildString {
@@ -51,4 +53,4 @@ val ChatMessage.words: String
             }
         }
         append(text, last, text.length)
-    }.replace(Regex("\\s+"), " ").trim()
+    }.replace(WHITESPACE, " ").trim()

@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.openstream.library.Library
 import dev.openstream.subtitles.GlossaryEntry
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** What the dialog is open for: a new entry, or the one tapped. */
@@ -44,13 +45,24 @@ private sealed interface Editing {
     data class Old(val entry: GlossaryEntry) : Editing
 }
 
+private val DISALLOWED_TERM_CHARS = Regex("[/\\r\\n]+")
+private val NEWLINES = Regex("[\\r\\n]+")
+
+private fun cleanTerm(text: String): String = text.replace(DISALLOWED_TERM_CHARS, " ").trim()
+private fun cleanNote(text: String): String = text.replace(NEWLINES, " ").trim()
+
 /**
  * Names and words with the Korean spelling the subtitles should use. They go to the speech engine as hotwords
  * and to the translation as a list. Subtitles already made can be translated again after a change.
  */
 @Composable
-fun GlossaryScreen(library: Library, doneCount: () -> Int, onRetranslate: () -> Unit, onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
+fun GlossaryScreen(
+    library: Library,
+    appScope: CoroutineScope,
+    doneCount: Int,
+    onRetranslate: () -> Unit,
+    onBack: () -> Unit,
+) {
     val changes by library.changes.collectAsState()
     var entries by remember { mutableStateOf<List<GlossaryEntry>?>(null) }
     LaunchedEffect(changes) { entries = library.glossary() }
@@ -69,7 +81,7 @@ fun GlossaryScreen(library: Library, doneCount: () -> Int, onRetranslate: () -> 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        val done = if (changed) doneCount() else 0
+        val done = if (changed) doneCount else 0
         if (done > 0) {
             Button(
                 onClick = { onRetranslate(); changed = false },
@@ -104,16 +116,12 @@ fun GlossaryScreen(library: Library, doneCount: () -> Int, onRetranslate: () -> 
         onSave = { entry ->
             editing = null
             changed = true
-            scope.launch {
-                // The Japanese is the key; changing it replaces the entry instead of adding a second one.
-                if (old != null && old.ja != entry.ja) library.removeGlossary(old.ja)
-                library.putGlossary(entry)
-            }
+            appScope.launch { library.replaceGlossary(old?.ja, entry) }
         },
         onDelete = if (old == null) null else ({
             editing = null
             changed = true
-            scope.launch { library.removeGlossary(old.ja) }
+            appScope.launch { library.removeGlossary(old.ja) }
         }),
         onDismiss = { editing = null },
     )
@@ -121,9 +129,11 @@ fun GlossaryScreen(library: Library, doneCount: () -> Int, onRetranslate: () -> 
 
 @Composable
 private fun EntryDialog(entry: GlossaryEntry?, onSave: (GlossaryEntry) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
-    var ja by remember { mutableStateOf(entry?.ja.orEmpty()) }
-    var ko by remember { mutableStateOf(entry?.ko.orEmpty()) }
-    var note by remember { mutableStateOf(entry?.note.orEmpty()) }
+    var ja by remember(entry) { mutableStateOf(entry?.ja.orEmpty()) }
+    var ko by remember(entry) { mutableStateOf(entry?.ko.orEmpty()) }
+    var note by remember(entry) { mutableStateOf(entry?.note.orEmpty()) }
+    val cleanedJa = cleanTerm(ja)
+    val cleanedKo = cleanTerm(ko)
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
@@ -135,8 +145,8 @@ private fun EntryDialog(entry: GlossaryEntry?, onSave: (GlossaryEntry) -> Unit, 
         },
         confirmButton = {
             TextButton(
-                enabled = ja.isNotBlank() && ko.isNotBlank(),
-                onClick = { onSave(GlossaryEntry(ja.trim(), ko.trim(), note.trim())) },
+                enabled = cleanedJa.isNotEmpty() && cleanedKo.isNotEmpty(),
+                onClick = { onSave(GlossaryEntry(cleanedJa, cleanedKo, cleanNote(note))) },
             ) { Text("저장") }
         },
         dismissButton = {

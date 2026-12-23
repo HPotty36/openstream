@@ -38,10 +38,13 @@ interface SpeechSplitter : AutoCloseable {
  */
 class KanariaEngine(
     models: File,
-    private val hotwords: List<String>,
+    hotwords: List<String>,
     private val padBefore: Int = SAMPLE_RATE / 2,
     private val padAfter: Int = SAMPLE_RATE,
 ) : SpeechEngine {
+    private val cleanHotwords = hotwords.map { it.replace('/', ' ').replace('\n', ' ').replace('\r', ' ').trim() }
+        .filter { it.isNotEmpty() }
+
     private val recognizer = OfflineRecognizer(
         null,
         OfflineRecognizerConfig(
@@ -57,13 +60,13 @@ class KanariaEngine(
                 modelType = "transducer",
                 modelingUnit = "cjkchar",
             ),
-            decodingMethod = if (hotwords.isEmpty()) "greedy_search" else "modified_beam_search",
+            decodingMethod = if (cleanHotwords.isEmpty()) "greedy_search" else "modified_beam_search",
             maxActivePaths = 4,
         ),
     )
 
     override fun transcribe(samples: FloatArray): List<TimedToken> {
-        val stream = if (hotwords.isEmpty()) recognizer.createStream() else recognizer.createStream(hotwords.joinToString("/"))
+        val stream = if (cleanHotwords.isEmpty()) recognizer.createStream() else recognizer.createStream(cleanHotwords.joinToString("/"))
         try {
             val padded = FloatArray(padBefore + samples.size + padAfter)
             samples.copyInto(padded, padBefore)
@@ -141,7 +144,7 @@ class Preroll(
         lastEnd = chunk.startSample + chunk.samples.size
         if (from >= chunk.startSample) return chunk
         val before = FloatArray((chunk.startSample - from).toInt()) { ring[((from + it) % keep).toInt()] }
-        return SpeechChunk(from, before + chunk.samples, chunk.heard)
+        return SpeechChunk(from, before + chunk.samples, chunk.heard, leadIn = if (chunk.leadIn > 0) before.size + chunk.leadIn else 0)
     }
 
     override fun close() = inner.close()

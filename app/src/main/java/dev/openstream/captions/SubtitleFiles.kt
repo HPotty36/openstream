@@ -19,7 +19,9 @@ private const val SRT_MIME = "application/x-subrip"
 
 /** `<name>.srt` beside the video, or `<name>.ko.srt` when that is taken; null when both are. */
 fun srtName(videoName: String, taken: Set<String>): String? {
-    val base = if ('.' in videoName) videoName.substringBeforeLast('.') else videoName
+    val clean = videoName.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim()
+    val rawBase = if ('.' in clean) clean.substringBeforeLast('.') else clean
+    val base = rawBase.trim().ifEmpty { "subtitles" }
     return listOf("$base.srt", "$base.ko.srt").firstOrNull { it !in taken }
 }
 
@@ -37,7 +39,7 @@ class SubtitleFiles(private val context: Context, private val jobs: JobStore) {
         if (video.scheme == "file") return@withContext publishBeside(File(video.path ?: return@withContext null), srt)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || video.authority != MediaStore.AUTHORITY) return@withContext null
         val (name, folder) = runCatching { row(video) }.getOrNull() ?: return@withContext null
-        if (!folder.startsWith(FOLDER)) return@withContext null
+        if (folder != FOLDER && !folder.startsWith("$FOLDER/")) return@withContext null
         val srtName = srtName(name, namesIn(folder)) ?: return@withContext null
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, srtName)
@@ -61,13 +63,33 @@ class SubtitleFiles(private val context: Context, private val jobs: JobStore) {
         val dir = context.getExternalFilesDir("download") ?: return null
         if (video.parentFile?.canonicalPath != dir.canonicalPath) return null
         val name = srtName(video.name, dir.list().orEmpty().toSet()) ?: return null
-        return File(dir, name).apply { writeText(srt) }.let { Uri.fromFile(it).toString() }
+        val target = File(dir, name)
+        writeFileAtomically(target, srt)
+        return Uri.fromFile(target).toString()
     }
 
     private fun overwrite(uri: Uri, srt: String): Boolean = runCatching {
-        if (uri.scheme == "file") File(uri.path!!).also { check(it.exists()) }.writeText(srt)
-        else resolver.openOutputStream(uri, "wt")!!.use { it.write(srt.toByteArray()) }
+        if (uri.scheme == "file") {
+            val file = File(uri.path!!).also { check(it.exists()) }
+            writeFileAtomically(file, srt)
+        } else {
+            resolver.openOutputStream(uri, "wt")!!.use { it.write(srt.toByteArray()) }
+        }
     }.isSuccess
+
+    private fun writeFileAtomically(target: File, text: String) {
+        val part = File(target.parentFile, "${target.name}.part")
+        try {
+            part.writeText(text)
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+        } catch (e: Throwable) {
+            part.delete()
+            throw e
+        }
+    }
 
     /** Display name and folder of a MediaStore row. */
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -97,7 +119,12 @@ class SubtitleFiles(private val context: Context, private val jobs: JobStore) {
         )?.use { buildSet { while (it.moveToNext()) add(it.getString(0).orEmpty()) } }.orEmpty()
         val name = srtName(videoName(job), taken) ?: return false
         val doc = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, treeId), SRT_MIME, name) ?: return false
-        resolver.openOutputStream(doc)!!.use { it.write(srt) }
+        try {
+            resolver.openOutputStream(doc, "wt")!!.use { it.write(srt) }
+        } catch (e: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+            throw e
+        }
         return true
     }
 
@@ -105,7 +132,7 @@ class SubtitleFiles(private val context: Context, private val jobs: JobStore) {
         resolver.query(Uri.parse(job.uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }
-    }.getOrNull() ?: "${job.title}.mp4"
+    }.getOrNull() ?: "${job.title.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), " ").trim().ifEmpty { "video" }}.mp4"
 
     /** Deletes the SRT this app published for the job, if any. */
     fun forget(job: SubtitleJob) {

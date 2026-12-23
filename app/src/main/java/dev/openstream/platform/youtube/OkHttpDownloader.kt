@@ -1,5 +1,6 @@
 package dev.openstream.platform.youtube
 
+import dev.openstream.platform.readStringBounded
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -25,9 +26,12 @@ class OkHttpDownloader(private val client: OkHttpClient) : Downloader() {
         }
         client.newCall(builder.build()).execute().use { response ->
             if (response.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", request.url())
-            val body = response.body.string()
+            val body = response.body.readStringBounded()
             // Comment pages come from "next"; the extractor drops their GIFs, so they are picked out here.
-            if ("/youtubei/v1/next" in request.url()) CommentImages.read(body)
+            val host = response.request.url.host.lowercase()
+            if (response.isSuccessful && (host == "youtube.com" || host.endsWith(".youtube.com")) && "/youtubei/v1/next" in request.url()) {
+                CommentImages.read(body)
+            }
             return Response(
                 response.code,
                 response.message,

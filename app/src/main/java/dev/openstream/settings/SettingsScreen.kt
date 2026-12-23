@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.openstream.subtitles.ModelFiles
+import kotlinx.coroutines.launch
 
 private val THEME_LABELS = listOf(
     ThemeMode.SYSTEM to "시스템 설정",
@@ -184,9 +185,17 @@ private fun ApiKey(settings: AppSettings) {
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     )
+    var keyError by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = input.isNotBlank(), onClick = { settings.setApiKey(input); input = "" }) { Text("저장") }
-        if (hint != null) TextButton(onClick = { settings.setApiKey(null) }) { Text("삭제") }
+        Button(enabled = input.isNotBlank(), onClick = {
+            val ok = settings.setApiKey(input)
+            keyError = !ok
+            if (ok) input = ""
+        }) { Text("저장") }
+        if (hint != null) TextButton(onClick = { settings.setApiKey(null); keyError = false }) { Text("삭제") }
+    }
+    if (keyError) {
+        Text("키를 안전하게 저장하지 못했습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
     Note(
         if (hint != null) "저장된 키 …$hint. 한국어·영어가 아닌 제목과 채널 이름은 화면에 나올 때, 댓글·채팅·설명은 번역을 누를 때 Anthropic으로 보냅니다."
@@ -198,6 +207,8 @@ private fun ApiKey(settings: AppSettings) {
 @Composable
 private fun Subtitles(settings: AppSettings, models: ModelFiles, onGlossary: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val app = context.applicationContext as dev.openstream.App
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onGlossary).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -216,13 +227,37 @@ private fun Subtitles(settings: AppSettings, models: ModelFiles, onGlossary: () 
             dev.openstream.captions.restartSubtitles(context, on)
         })
     }
-    var installed by remember { mutableStateOf(models.missing().isEmpty()) }
+    var installed by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(models) {
+        installed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { models.missing().isEmpty() }
+    }
+    val busy = app.subtitleJobs.busy() || dev.openstream.captions.SubtitleWorker.running
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Text("받아쓰기 모델")
-            Note(if (installed) "받음 · 약 290MB" else "받지 않음")
+            Note(
+                when {
+                    deleting -> "지우는 중…"
+                    installed && busy -> "받음 · 자막 작업 중에는 지울 수 없음"
+                    installed -> "받음 · 약 290MB"
+                    else -> "받지 않음"
+                },
+            )
         }
-        if (installed) TextButton(onClick = { models.delete(); installed = false }) { Text("지우기") }
+        if (installed) {
+            TextButton(
+                enabled = !deleting && !busy,
+                onClick = {
+                    deleting = true
+                    scope.launch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { models.delete() }
+                        installed = false
+                        deleting = false
+                    }
+                },
+            ) { Text("지우기") }
+        }
     }
 }
 

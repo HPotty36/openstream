@@ -34,7 +34,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 /** One download, as the list shows it. */
-class DownloadTask(val title: String, val label: String) {
+class DownloadTask(val title: String, val label: String, val id: String = UUID.randomUUID().toString()) {
     var progress by mutableFloatStateOf(0f)
     var finished by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)

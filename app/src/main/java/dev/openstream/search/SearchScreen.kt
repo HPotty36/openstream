@@ -1,5 +1,7 @@
 package dev.openstream.search
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
@@ -12,8 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import dev.openstream.ui.VideoCard
 import dev.openstream.ui.windowLayout
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +73,11 @@ class SearchState(val platforms: List<StreamingPlatform>, private val scope: Cor
     }
 }
 
+private fun SearchResult.listKey(): String = when (this) {
+    is SearchResult.OfChannel -> "c:${channel.platform.id}:${channel.id}"
+    is SearchResult.OfItem -> "i:${item.platform.id}:${item.id}"
+}
+
 @Composable
 fun SearchScreen(state: SearchState, onChannel: (Channel) -> Unit, onItem: (StreamItem) -> Unit, modifier: Modifier = Modifier) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -91,7 +98,10 @@ fun SearchScreen(state: SearchState, onChannel: (Channel) -> Unit, onItem: (Stre
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); state.submit() }),
         )
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             state.platforms.forEach { platform ->
                 SelectChip(
                     selected = state.platform === platform,
@@ -103,10 +113,11 @@ fun SearchScreen(state: SearchState, onChannel: (Channel) -> Unit, onItem: (Stre
         val results = state.results ?: return@Column
         if (windowLayout().tablet) {
             LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                gridItems(
+                gridItemsIndexed(
                     results.items,
-                    span = { GridItemSpan(if (it is SearchResult.OfChannel) maxLineSpan else 1) },
-                ) { result ->
+                    key = { i, result -> "${result.listKey()}#$i" },
+                    span = { _, result -> GridItemSpan(if (result is SearchResult.OfChannel) maxLineSpan else 1) },
+                ) { _, result ->
                     when (result) {
                         is SearchResult.OfChannel -> ChannelRow(result.channel) { onChannel(result.channel) }
                         is SearchResult.OfItem -> VideoCard(result.item, onClick = { onItem(result.item) })
@@ -116,7 +127,7 @@ fun SearchScreen(state: SearchState, onChannel: (Channel) -> Unit, onItem: (Stre
             }
         } else {
             LazyColumn {
-                items(results.items) { result ->
+                itemsIndexed(results.items, key = { i, result -> "${result.listKey()}#$i" }) { _, result ->
                     when (result) {
                         is SearchResult.OfChannel -> ChannelRow(result.channel) { onChannel(result.channel) }
                         is SearchResult.OfItem -> VideoRow(result.item, onClick = { onItem(result.item) })

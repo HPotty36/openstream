@@ -58,7 +58,7 @@ sealed interface UpNext {
 fun PlaylistBar(queue: PlaylistQueue, autoplay: Boolean, onAutoplay: (Boolean) -> Unit, onPick: (Int) -> Unit) {
     var listOpen by remember { mutableStateOf(false) }
     val index = queue.index
-    val count = queue.playlist.videoCount ?: queue.items.items.size
+    val count = maxOf(queue.playlist.videoCount ?: 0, queue.items.items.size)
     // A next video exists while the known list goes further, or more of it is still to load.
     val hasNext = index + 1 < queue.items.items.size || !queue.items.ended
     Row(

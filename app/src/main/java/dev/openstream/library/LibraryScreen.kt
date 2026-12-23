@@ -105,7 +105,7 @@ fun LibraryScreen(
                 Message("받은 영상이 없습니다.")
             } else {
                 LazyColumn {
-                    items(running) { task ->
+                    items(running, key = { "task:${it.id}" }) { task ->
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Text(task.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                             Text(
@@ -118,7 +118,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    items(saved.orEmpty()) { file ->
+                    items(saved.orEmpty(), key = { "file:${it.uri}" }) { file ->
                         // The same row as every other list of videos, with the picture taken from the file.
                         Row(Modifier.fillMaxWidth().clickable { onLocal(file) }.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)) {
                             val still by produceState<android.graphics.Bitmap?>(null, file.uri) { value = downloads.thumbnail(file) }
@@ -185,9 +185,11 @@ fun LibraryScreen(
                 list == null -> {}
                 list.isEmpty() -> Message(if (which == ItemList.LATER) "저장한 영상이 없습니다." else "시청 기록이 없습니다.")
                 windowLayout().tablet -> LazyVerticalGrid(GridCells.Adaptive(260.dp), contentPadding = PaddingValues(8.dp)) {
-                    gridItems(list) { item -> VideoCard(item, onClick = { onItem(item) }, showPlatform = true) }
+                    gridItems(list, key = { "${it.platform.id}|${it.id}" }) { item -> VideoCard(item, onClick = { onItem(item) }, showPlatform = true) }
                 }
-                else -> LazyColumn { items(list) { item -> VideoRow(item, onClick = { onItem(item) }, showPlatform = true) } }
+                else -> LazyColumn {
+                    items(list, key = { "${it.platform.id}|${it.id}" }) { item -> VideoRow(item, onClick = { onItem(item) }, showPlatform = true) }
+                }
             }
         }
     }

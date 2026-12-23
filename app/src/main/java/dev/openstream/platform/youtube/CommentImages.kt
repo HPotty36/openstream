@@ -63,7 +63,7 @@ fun commentImages(answer: String): Map<String, CommentImage> {
 private fun imageOf(surface: JsonObject): CommentImage? {
     val view = surface.child("imageAttachmentViewModel")?.child(ATTACHMENT) ?: return null
     val source = view.child("image")?.list("sources")?.maxByOrNull { it.int("width") ?: 0 } ?: return null
-    val url = source.text("url") ?: return null
+    val url = source.text("url")?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: return null
     val width = view.int("width") ?: source.int("width") ?: return null
     val height = view.int("height") ?: source.int("height") ?: return null
     return CommentImage(url, width, height).takeIf { width > 0 && height > 0 }

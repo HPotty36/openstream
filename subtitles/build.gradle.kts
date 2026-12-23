@@ -40,16 +40,40 @@ val sherpaSha256 = "2a30b222abae6d5cf544df4a1c27944279449c25dbb9c755097189cb45db
 val sherpaArchive = layout.buildDirectory.file("sherpa/sherpa-onnx-v$sherpaVersion-android.tar.bz2")
 val sherpaLibs = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a")
 
-val fetchSherpa by tasks.registering {
+val fetchSherpa = tasks.register("fetchSherpa") {
+    inputs.property("version", sherpaVersion)
+    inputs.property("sha256", sherpaSha256)
     outputs.dir(sherpaLibs)
     doLast {
         val archive = sherpaArchive.get().asFile
-        fun sha256(): String = MessageDigest.getInstance("SHA-256").digest(archive.readBytes()).joinToString("") { "%02x".format(it) }
-        if (!archive.exists() || sha256() != sherpaSha256) {
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (!archive.exists() || sha256(archive) != sherpaSha256) {
             archive.parentFile.mkdirs()
+            val part = File(archive.parentFile, "${archive.name}.part")
             val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/sherpa-onnx-v$sherpaVersion-android.tar.bz2"
-            URI(url).toURL().openStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
-            check(sha256() == sherpaSha256) { "sherpa-onnx archive checksum mismatch" }
+            val connection = URI(url).toURL().openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+            }
+            connection.getInputStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+            val actual = sha256(part)
+            if (actual != sherpaSha256) {
+                part.delete()
+                error("sherpa-onnx archive checksum mismatch: expected $sherpaSha256, got $actual")
+            }
+            if (archive.exists()) archive.delete()
+            check(part.renameTo(archive)) { "failed to move verified sherpa-onnx archive into place" }
         }
         val names = setOf("libonnxruntime.so", "libsherpa-onnx-jni.so")
         project.copy {

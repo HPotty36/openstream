@@ -76,12 +76,12 @@ fun TranslatableText(
 
     Column(modifier) {
         Text(
-            dev.openstream.watch.linkedText(if (showing) translation!! else text, durationMs, onTimestamp, onLink),
+            dev.openstream.watch.linkedText(if (showing) translation else text, durationMs, onTimestamp, onLink),
             style = style,
             color = color,
-            maxLines = if (!folds || expanded) Int.MAX_VALUE else collapsedLines!!,
+            maxLines = if (!folds || expanded) Int.MAX_VALUE else collapsedLines,
             overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (folds && !expanded && it.hasVisualOverflow) cut = true },
+            onTextLayout = { if (folds && !expanded) cut = it.hasVisualOverflow },
             modifier = if (folds) Modifier.fillMaxWidth().clickable(enabled = cut) { expanded = !expanded } else Modifier.fillMaxWidth(),
         )
         error?.let {
@@ -105,7 +105,8 @@ fun TranslatableText(
                     error = null
                     scope.launch {
                         try {
-                            when (val result = translationOf(text, translator!!.translate(listOf(text), kind).first())) {
+                            val translated = translator.translate(listOf(text), kind).firstOrNull().orEmpty()
+                            when (val result = translationOf(text, translated)) {
                                 is Translation.Done -> { manual = result.text; choice = true }
                                 is Translation.Failed -> error = result.message
                                 Translation.Loading -> {}

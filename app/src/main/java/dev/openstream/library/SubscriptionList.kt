@@ -43,7 +43,7 @@ import dev.openstream.ui.ChannelRow
 
 /** The live broadcasts in the feed right now, keyed by the platform and id of their channel. */
 suspend fun Library.liveItems(): Map<Pair<PlatformId, String>, StreamItem> =
-    items(ItemList.FEED).filter { it.kind == ItemKind.LIVE }.associateBy { it.channel.platform to it.channel.id }
+    liveFeedItems().associateBy { it.channel.platform to it.channel.id }
 
 /** Channels that have a live broadcast in the feed right now, as platform and channel id. */
 suspend fun Library.liveChannels(): Set<Pair<PlatformId, String>> = liveItems().keys

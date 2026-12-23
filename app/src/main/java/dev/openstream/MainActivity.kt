@@ -319,20 +319,30 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
             nav.open(Screen.Local(savedFileOf(subtitlesContext, uri)))
         }
     }
-    var savingFor by remember { mutableStateOf<dev.openstream.subtitles.SubtitleJob?>(null) }
+    var savingForUri by rememberSaveable { mutableStateOf<String?>(null) }
     val saveToFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        val job = savingFor
-        savingFor = null
-        if (tree != null && job != null) scope.launch {
+        val uriKey = savingForUri
+        savingForUri = null
+        val job = uriKey?.let { app.subtitleJobs.jobs.value[it] }
+        if (tree != null && job != null) app.scope.launch {
             val saved = app.subtitleFiles.saveToFolder(job, tree)
-            Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                Toast.makeText(subtitlesContext, if (saved) "영상 폴더에 자막을 저장했습니다." else "저장하지 못했습니다.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
     val video = nav.video as Screen.Watch?
     // A saved file plays over everything, and the video waits under it.
     val fileOnTop = stack.lastOrNull() is Screen.Local && !nav.expanded
+    var watchPlaying by remember { mutableStateOf(false) }
+    var localPlaying by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(video == null) { if (video == null) watchPlaying = false }
+    androidx.compose.runtime.LaunchedEffect(fileOnTop) { if (!fileOnTop) localPlaying = false }
     // The shortcut keys go to the player on screen; the bar leaves them to a search field.
-    SideEffect { app.watching = (video != null && nav.expanded) || fileOnTop }
+    SideEffect {
+        app.watching = (video != null && nav.expanded) || fileOnTop
+        app.playing.value = if (fileOnTop) localPlaying else (video != null && watchPlaying)
+    }
     val pip by app.inPip.collectAsState()
     val leaveMode by app.settings.leaveMode.collectAsState()
     // Leaving the search field focused under a video would send the shortcut keys into it.
@@ -352,7 +362,9 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
     // open here; a channel is looked up first so its page has a name. Anything else goes to the browser.
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val openInBrowser: (String) -> Unit = { url ->
-        runCatching { uriHandler.openUri(if (url.startsWith("www.", ignoreCase = true)) "https://$url" else url) }
+        val normalized = if (url.startsWith("www.", ignoreCase = true)) "https://$url" else url
+        val scheme = runCatching { java.net.URI(normalized).scheme?.lowercase() }.getOrNull()
+        if (scheme == "http" || scheme == "https") runCatching { uriHandler.openUri(normalized) }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     // One channel lookup at a time, so a second tap while the first is on its way opens nothing twice.
@@ -470,7 +482,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                         Surface(Modifier.fillMaxSize()) {
                             when (screen) {
                                 is Screen.OfChannel -> ChannelScreen(
-                                    app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library,
+                                    app.platform(screen.channel.platform) ?: app.youtube, screen.channel, app.library, app.scope,
                                     onSubscribed = app.feed::add,
                                     onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                     onItem = { nav.open(Screen.Watch(it)) },
@@ -497,7 +509,8 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                 )
                                 Screen.Glossary -> dev.openstream.captions.GlossaryScreen(
                                     app.library,
-                                    doneCount = { app.subtitleJobs.jobs.value.values.count { it.stage == dev.openstream.subtitles.Stage.DONE } },
+                                    appScope = app.scope,
+                                    doneCount = jobs.values.count { it.stage == Stage.DONE },
                                     onRetranslate = app::retranslateSubtitles,
                                     onBack = { if (stack.lastOrNull() == screen) nav.back() },
                                 )
@@ -510,12 +523,12 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                                     onRemakeSubtitles = { onRemakeSubtitles(screen.file) },
                                     // Subtitles of a video outside the app's folder are only in the app until saved beside it.
                                     onSaveToFolder = jobs[screen.file.uri.toString()]?.takeIf { it.stage == Stage.DONE && it.srtUri == null }
-                                        ?.let { job -> { savingFor = job; saveToFolder.launch(null) } },
+                                        ?.let { job -> { savingForUri = job.uri; saveToFolder.launch(null) } },
                                     active = index == stack.lastIndex && !nav.expanded,
                                     pip = pip,
                                     leaveMode = leaveMode,
                                     keys = app.playerKeys,
-                                    onPlaying = { app.playing.value = it },
+                                    onPlaying = { localPlaying = it },
                                 )
                             }
                         }
@@ -557,7 +570,7 @@ private fun Root(app: App, opened: ReceiveChannel<SavedFile>) {
                             onClose = nav::close,
                             pip = pip,
                             keys = app.playerKeys,
-                            onPlaying = { app.playing.value = it },
+                            onPlaying = { watchPlaying = it },
                             library = app.library,
                             onProgress = { item, position ->
                                 app.scope.launch { app.library.put(ItemList.HISTORY, listOf(item), position) }

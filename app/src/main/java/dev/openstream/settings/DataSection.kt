@@ -34,24 +34,30 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DataSection(library: Library, onImported: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val app = context.applicationContext as dev.openstream.App
     val importer = rememberImporter(library, onImported)
     var saved by remember { mutableStateOf<String?>(null) }
     var saveFailed by remember { mutableStateOf(false) }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        app.scope.launch {
             saveFailed = false
             saved = try {
-                val json = backupJson(
-                    library.subscriptions(), library.items(ItemList.LATER), library.items(ItemList.HISTORY), library.savedPlaylists(),
-                    library.glossary(),
-                )
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                } ?: throw ImportException("파일을 만들 수 없습니다.")
+                    val json = backupJson(
+                        library.subscriptions(),
+                        library.items(ItemList.LATER, limit = null),
+                        library.items(ItemList.HISTORY, limit = null),
+                        library.savedPlaylists(),
+                        library.glossary(),
+                    )
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toByteArray()) }
+                        ?: throw ImportException("파일을 만들 수 없습니다.")
+                }
                 "백업 파일을 저장했습니다."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 saveFailed = true
                 e.message ?: "백업하지 못했습니다."

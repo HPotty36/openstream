@@ -14,8 +14,9 @@ import dev.openstream.platform.Playlist
 import dev.openstream.platform.SearchResult
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
+import dev.openstream.platform.executeCancellable
+import dev.openstream.platform.readStringBounded
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -29,6 +30,8 @@ private const val PAGE = 30
 private val NUMBER = Regex("-?\\d+")
 private const val NO_CHANNEL = "VK에 없는 채널입니다."
 private const val NO_VIDEO = "삭제되었거나 볼 수 없는 영상입니다."
+private const val CACHE_TTL_MS = 15 * 60_000L
+private const val MAX_CHANNELS = 100
 // Access denied, and comments closed on this video.
 private val COMMENTS_CLOSED = setOf(15, 801)
 // A community or person id VK does not know.
@@ -44,15 +47,17 @@ class VkPlatform(private val client: OkHttpClient) : StreamingPlatform {
 
     private val api = VkApi(post = { url, form -> withContext(Dispatchers.IO) { send(url, form) } })
 
-    // Channels already looked up, under every name they were asked for.
-    private val channels = ConcurrentHashMap<String, Channel>()
+    // Channels already looked up, bounded with a TTL so stale data and heap do not grow forever.
+    private val channels = object : LinkedHashMap<String, Pair<Channel, Long>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Channel, Long>>?) = size > MAX_CHANNELS
+    }
 
-    private fun send(url: String, form: Map<String, String>): String {
+    private suspend fun send(url: String, form: Map<String, String>): String {
         val body = FormBody.Builder().apply { form.forEach { (key, value) -> add(key, value) } }.build()
         val request = Request.Builder().url(url).post(body).header("User-Agent", VK_AGENT).build()
-        return client.newCall(request).execute().use { response ->
+        return client.executeCancellable(request).use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            response.body.string()
+            response.body.readStringBounded()
         }
     }
 
@@ -101,9 +106,17 @@ class VkPlatform(private val client: OkHttpClient) : StreamingPlatform {
         return channel to about
     }
 
-    override suspend fun channel(channelId: String): Channel = channels[channelId] ?: describe(channelId).first.also {
-        channels[channelId] = it
-        channels[it.id] = it
+    override suspend fun channel(channelId: String): Channel {
+        val now = System.currentTimeMillis()
+        synchronized(channels) {
+            channels[channelId]?.takeIf { now - it.second < CACHE_TTL_MS }?.first
+        }?.let { return it }
+        return describe(channelId).first.also {
+            synchronized(channels) {
+                channels[channelId] = it to now
+                channels[it.id] = it to now
+            }
+        }
     }
 
     override suspend fun about(channelId: String): String? = describe(channelId).second?.takeIf { it.isNotBlank() }
