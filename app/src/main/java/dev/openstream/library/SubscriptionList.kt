@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.openstream.platform.Channel
-import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.StreamItem
 import dev.openstream.translate.LocalAutoTranslate

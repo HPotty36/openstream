@@ -52,7 +52,6 @@ import dev.openstream.platform.Channel
 import dev.openstream.platform.Playlist
 import dev.openstream.playlist.PlaylistRow
 import dev.openstream.platform.StreamItem
-import dev.openstream.ui.ChannelRow
 import dev.openstream.ui.VideoCard
 import dev.openstream.ui.VideoRow
 import dev.openstream.ui.windowLayout

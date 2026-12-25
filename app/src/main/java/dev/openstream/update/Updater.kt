@@ -26,14 +26,6 @@ sealed interface UpdateState {
     data class Failed(val release: Release?) : UpdateState
 }
 
-/** True while an update has been found and is not installed yet. */
-val UpdateState.hasUpdate: Boolean
-    get() = when (this) {
-        is UpdateState.Available, is UpdateState.Downloading, is UpdateState.Installing -> true
-        is UpdateState.Failed -> release != null
-        else -> false
-    }
-
 /**
  * Finds a newer release on GitHub, downloads its APK and hands the file to [install].
  * Knows nothing about Android, so all of it runs in unit tests.

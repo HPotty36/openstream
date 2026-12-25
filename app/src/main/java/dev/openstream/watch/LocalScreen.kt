@@ -2,7 +2,6 @@
 
 package dev.openstream.watch
 
-import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri

@@ -11,7 +11,6 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -214,13 +213,5 @@ class UpdaterTest {
         updater.downloadAndInstall()
         updater.installFailed(cancelled = true)
         assertEquals(UpdateState.Available(release()), updater.state.value)
-    }
-
-    @Test fun hasUpdateCoversEveryWaitingState() {
-        val r = Release("0.5.0", "", "https://x/a.apk", 1, null)
-        listOf(UpdateState.Available(r), UpdateState.Downloading(r, 0.5f), UpdateState.Installing(r), UpdateState.Failed(r))
-            .forEach { assertTrue(it.toString(), it.hasUpdate) }
-        listOf(UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.Failed(null))
-            .forEach { assertFalse(it.toString(), it.hasUpdate) }
     }
 }

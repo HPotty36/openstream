@@ -34,7 +34,6 @@ class ModelFiles(val dir: File, val files: List<ModelFile> = KANARIA) {
     /** Absent, or not the size it should be (a download that was cut off). */
     fun missing(): List<ModelFile> = files.filter { File(dir, it.name).length() != it.bytes }
 
-    fun installedBytes(): Long = files.sumOf { File(dir, it.name).takeIf { f -> f.length() == it.bytes }?.length() ?: 0L }
 
     fun delete() {
         dir.deleteRecursively()
