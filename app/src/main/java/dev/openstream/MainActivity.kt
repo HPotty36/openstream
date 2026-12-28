@@ -105,7 +105,7 @@ private fun startDownload(app: App, item: dev.openstream.platform.StreamItem, op
             platform.downloads(item.id).flatMap { listOfNotNull(it.videoUrl, it.audioUrl, it.fileUrl) }
         }
     })
-    app.downloads.start(item, option, renewal)
+    app.downloads.start(item, option, renewal, fresh = { platform.downloads(item.id) })
     android.widget.Toast.makeText(app, "다운로드를 시작했습니다.", android.widget.Toast.LENGTH_SHORT).show()
 }
 

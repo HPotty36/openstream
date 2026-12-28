@@ -48,6 +48,10 @@ private const val PIECE = 8L shl 20
 
 private class TurnedAway : IOException("HTTP 403")
 
+/** The option to fetch on a retry: the one of the same quality among [fresh], or [asked] itself when there is none. */
+internal fun optionForRetry(asked: DownloadOption, fresh: List<DownloadOption>): DownloadOption =
+    fresh.firstOrNull { it.label == asked.label } ?: asked
+
 /**
  * Saves videos to the phone's Download/OpenStream folder. Runs while the app is alive;
  * a download in progress is lost when the system closes the app.
@@ -61,10 +65,43 @@ class Downloads(
     val tasks = mutableStateListOf<DownloadTask>()
     private val thumbnails = android.util.LruCache<Uri, android.graphics.Bitmap>(64)
 
-    /** [renewal] gives fresh addresses for streams the server turns away partway; null where there are none. */
-    fun start(item: StreamItem, option: DownloadOption, renewal: StreamRenewal? = null) {
+    /** What a task was asked to fetch, kept until it is done so a failed one can be tried again. */
+    private class Asked(val item: StreamItem, val option: DownloadOption, val renewal: StreamRenewal?, val fresh: (suspend () -> List<DownloadOption>)?)
+    private val asked = mutableMapOf<String, Asked>()
+
+    /**
+     * [renewal] gives fresh addresses for streams the server turns away partway; null where there are none.
+     * [fresh] asks the platform for the item's download options again, for a retry.
+     */
+    fun start(item: StreamItem, option: DownloadOption, renewal: StreamRenewal? = null, fresh: (suspend () -> List<DownloadOption>)? = null) {
         val task = DownloadTask(item.title, option.label)
         tasks.add(0, task)
+        asked[task.id] = Asked(item, option, renewal, fresh)
+        run(task, item, option, renewal)
+    }
+
+    /** Starts a failed download over, in its place in the list, with the addresses the platform gives now. */
+    fun retry(task: DownloadTask) {
+        val request = asked[task.id] ?: return
+        if (task.error == null) return
+        task.error = null
+        task.progress = 0f
+        scope.launch {
+            // Without new addresses the old ones are tried; they still work when it was the network that failed.
+            val options = runCatching { withContext(Dispatchers.IO) { request.fresh?.invoke() } }
+                .onFailure { if (it is CancellationException) throw it }.getOrNull().orEmpty()
+            run(task, request.item, optionForRetry(request.option, options), request.renewal)
+        }
+    }
+
+    /** Takes a failed download off the list. */
+    fun dismiss(task: DownloadTask) {
+        if (task.error == null) return
+        asked.remove(task.id)
+        tasks.remove(task)
+    }
+
+    private fun run(task: DownloadTask, item: StreamItem, option: DownloadOption, renewal: StreamRenewal?) {
         scope.launch {
             val dir = File(context.cacheDir, "download").apply { mkdirs() }
             val id = UUID.randomUUID().toString()
@@ -94,6 +131,7 @@ class Downloads(
                 }
                 task.progress = 1f
                 task.finished = true
+                asked.remove(task.id)
                 version++
             } catch (e: CancellationException) {
                 throw e

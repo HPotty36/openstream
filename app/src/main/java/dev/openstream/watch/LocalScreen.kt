@@ -126,6 +126,7 @@ fun LocalScreen(
     }
     PlayerHousekeeping(player, title, active, leaveMode, keys, onPlaying) {}
 
+    var seekFlash by remember { mutableStateOf<Tap.Seek?>(null) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val landscapeNow by rememberUpdatedState(landscape)
     val screenHold = rememberScreenHold()
@@ -151,6 +152,7 @@ fun LocalScreen(
                         setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.25f)
                     }
                     setFullscreenButtonClickListener { full -> pressedHold(full, landscapeNow)?.let { hold -> screenHold.hold = hold } }
+                    seekOnDoubleTap { seekFlash = it }
                 }
             },
             update = {
@@ -161,6 +163,7 @@ fun LocalScreen(
             // Upright, the buttons stay clear of the status bar and the gesture bar; turned, the picture takes the whole screen.
             modifier = if (landscape || pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().systemBarsPadding(),
         )
+        if (!pip) SeekFlash(seekFlash) { seekFlash = null }
         // Shown with the player's own buttons, so they are not over the picture the whole time.
         if (!pip && controls) {
             Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {

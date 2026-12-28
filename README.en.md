@@ -58,6 +58,7 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 - **Picture-in-picture** when you leave the app while a video plays; locking the phone keeps the sound going
 - **Sound only** with the screen off or another app in front; while nobody sees the video only its sound is played, so a phone slowed down by a dark screen does not cut it
 - **SponsorBlock** skips sponsor segments on YouTube
+- **Double tap** the right half of a video to go 10 seconds forward, the left half to go back; more taps add 10 seconds each. Not on live streams
 - **Resume** from where you stopped
 - **Playlists**: YouTube, CHZZK and VK channel pages have a playlists tab. Played as a playlist, the next video starts five seconds after one ends; a bar under the video turns autoplay off or jumps to another video. Each playlist remembers how far you got, and saved ones collect in the library
 - **Timestamps**: a time like "12:34" in the description or a comment jumps there
@@ -67,7 +68,7 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 - **Keyboard**: Space/K play-pause, J/L/←/→ seek 10 s, F full screen
 
 ### Downloads
-Videos are saved to `Download/OpenStream` and play from the library. YouTube's separate video and audio streams are joined into one MP4 without re-encoding; CHZZK and VK hand over complete MP4s at the quality you pick.
+Videos are saved to `Download/OpenStream` and play from the library. YouTube's separate video and audio streams are joined into one MP4 without re-encoding; CHZZK and VK hand over complete MP4s at the quality you pick. A download that fails gets a **retry** button in the library.
 
 ### Subtitles
 Korean subtitles for downloaded Japanese videos. **자막 만들기** on a video in the library's download list puts it in a queue that keeps running with the app closed.

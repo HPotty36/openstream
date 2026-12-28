@@ -544,6 +544,7 @@ fun WatchScreen(
     }
 
     var controlsShown by remember { mutableStateOf(false) }
+    var seekFlash by remember { mutableStateOf<Tap.Seek?>(null) }
     val miniNow by rememberUpdatedState(mini)
     val pipNow by rememberUpdatedState(pip)
     val chaptersNow by rememberUpdatedState(chapters)
@@ -565,6 +566,7 @@ fun WatchScreen(
                                 if (tabletNow) fullscreenChosen = full
                                 else pressedHold(full, fullscreenNow)?.let { hold -> screenHold.hold = hold }
                             }
+                            seekOnDoubleTap { seekFlash = it }
                             // Chapter starts are marked on the time bar as small white notches.
                             findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.apply {
                                 setAdMarkerColor(0xE6FFFFFF.toInt())
@@ -582,6 +584,7 @@ fun WatchScreen(
                     onRelease = { it.player = null },
                     modifier = Modifier.fillMaxSize(),
                 )
+                if (!miniNow && !pipNow) SeekFlash(seekFlash) { seekFlash = null }
                 val message = error
                 val coming = upNext
                 when {

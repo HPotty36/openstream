@@ -114,6 +114,11 @@ fun LibraryScreen(
                             )
                             if (task.error == null) {
                                 LinearProgressIndicator(progress = { task.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                            } else {
+                                Row {
+                                    TextButton(onClick = { downloads.retry(task) }) { Text("다시 시도") }
+                                    TextButton(onClick = { downloads.dismiss(task) }) { Text("지우기") }
+                                }
                             }
                         }
                     }
