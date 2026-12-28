@@ -37,6 +37,28 @@ class YouTubeLiveCheck {
         assertTrue(got != null)
     }
 
+    // Sky News, NASA, YTN and Lofi Girl are on air around the clock; MrBeast is not.
+    @Test fun aChannelOnAirShowsItsBroadcastInItsLatest() = runBlocking {
+        val youtube = YouTubePlatform(client)
+        val off = dev.openstream.platform.Channel(dev.openstream.platform.PlatformId.YOUTUBE, "https://www.youtube.com/channel/UCX6OQ3DkcsbYNE6H8uQQuVA", "off")
+        assertTrue(youtube.latest(off).none { it.kind == dev.openstream.platform.ItemKind.LIVE })
+        val ids = listOf("UCoMdktPbSTixAyNGwb-UYkQ", "UCLA_DiR1FfKNvjuUpBHmylQ", "UChlgI3UHCOnwUGzWzbJ3H5w", "UCSJ4gkVC6NrvII8umztf0Ow")
+        val live = ids.flatMap { id ->
+            val channel = dev.openstream.platform.Channel(dev.openstream.platform.PlatformId.YOUTUBE, "https://www.youtube.com/channel/$id", id)
+            runCatching { youtube.latest(channel) }.getOrDefault(emptyList()).filter { it.kind == dev.openstream.platform.ItemKind.LIVE }
+        }
+        println("LIVE yt on air: ${live.map { "${it.channel.name} ${it.id.takeLast(11)} '${it.title.take(30)}'" }}".replace(Regex("[^\\x20-\\x7E]"), "?"))
+        assertTrue(live.isNotEmpty())
+        // The broadcast plays, and its chat gives pictures for the channel's own emoji when someone uses one.
+        val playback = youtube.playback(live.first().id)
+        println("LIVE yt on air playback: kind=${playback.item.kind} sources=${playback.sources.size}")
+        assertTrue(playback.item.kind == dev.openstream.platform.ItemKind.LIVE && playback.sources.isNotEmpty())
+        val chat = live.firstNotNullOfOrNull { item ->
+            runCatching { kotlinx.coroutines.withTimeoutOrNull(25_000) { youtube.liveChat(item.id).take(40).toList() } }.getOrNull()?.takeIf { it.isNotEmpty() }
+        }
+        println("LIVE yt on air chat: ${chat?.size} messages, with pictures ${chat?.count { it.emotes.isNotEmpty() }}, first picture ${chat?.firstNotNullOfOrNull { it.emotes.firstOrNull()?.url }?.take(60)}")
+    }
+
     @Test fun playlists() = runBlocking {
         val youtube = YouTubePlatform(client)
         val channel = youtube.search("침착맨").items.filterIsInstance<SearchResult.OfChannel>().first().channel

@@ -1,6 +1,8 @@
 package dev.openstream.platform.youtube
 
+import dev.openstream.platform.ChatEmote
 import dev.openstream.platform.ChatMessage
+import dev.openstream.platform.trimmed
 import dev.openstream.platform.executeCancellable
 import dev.openstream.platform.readStringBounded
 import java.io.IOException
@@ -36,19 +38,36 @@ fun parseLiveChat(json: String): LiveChatPage {
     val chat = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull()
         ?.child("continuationContents")?.child("liveChatContinuation") ?: return LiveChatPage(emptyList(), null, 0)
     val messages = chat.list("actions").mapNotNull { action ->
-        val message = action.child("addChatItemAction")?.child("item")?.child("liveChatTextMessageRenderer") ?: return@mapNotNull null
-        // A message is a row of text pieces and emoji; custom emojis use their shortcut, while standard Unicode emojis use emojiId.
-        val text = message.child("message")?.list("runs").orEmpty().joinToString("") { run ->
-            run.text("text") ?: run.child("emoji")?.let { emoji ->
-                val custom = (emoji["isCustomEmoji"] as? JsonPrimitive)?.booleanOrNull == true
-                val id = emoji.text("emojiId")
-                val shortcut = (emoji["shortcuts"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
-                if (!custom && id != null && id.none { it.isLetterOrDigit() }) id
-                else shortcut ?: id?.takeIf { !custom }
-            }.orEmpty()
+        val item = action.child("addChatItemAction")?.child("item")
+        // A paid message (Super Chat) is a message with what was paid in front; the words are optional there.
+        val paid = item?.child("liveChatPaidMessageRenderer")
+        val message = item?.child("liveChatTextMessageRenderer") ?: paid ?: return@mapNotNull null
+        val text = StringBuilder(paid?.child("purchaseAmountText")?.text("simpleText")?.let { "$it " }.orEmpty())
+        val marks = mutableListOf<ChatEmote>()
+        // A message is a row of text pieces and emoji. An ordinary emoji stays the character it is; one of the
+        // channel's own has no character, so its name (":name:") goes in the text and its picture is drawn there.
+        for (run in message.child("message")?.list("runs").orEmpty()) {
+            val emoji = run.child("emoji")
+            if (emoji == null) {
+                text.append(run.text("text").orEmpty())
+                continue
+            }
+            val custom = (emoji["isCustomEmoji"] as? JsonPrimitive)?.booleanOrNull == true
+            val id = emoji.text("emojiId")
+            val shortcut = (emoji["shortcuts"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull }
+            if (!custom && id != null && id.none { it.isLetterOrDigit() }) {
+                text.append(id)
+                continue
+            }
+            val name = shortcut ?: id?.takeIf { !custom } ?: continue
+            val picture = emoji.child("image")?.list("thumbnails").orEmpty()
+                .maxByOrNull { (it["width"] as? JsonPrimitive)?.longOrNull ?: 0 }?.text("url")
+            if (picture != null && picture.startsWith("https://")) marks += ChatEmote(text.length until text.length + name.length, picture)
+            text.append(name)
         }
-        if (text.isBlank()) null
-        else ChatMessage(message.text("id").orEmpty(), message.child("authorName")?.text("simpleText").orEmpty(), text)
+        val (shown, emotes) = trimmed(text.toString(), marks)
+        if (shown.isBlank()) null
+        else ChatMessage(message.text("id").orEmpty(), message.child("authorName")?.text("simpleText").orEmpty(), shown, emotes = emotes)
     }
     // The continuation comes under one of several names; whichever is there has the same two fields.
     val continuation = chat.list("continuations").firstOrNull()?.values?.firstNotNullOfOrNull { it as? JsonObject }

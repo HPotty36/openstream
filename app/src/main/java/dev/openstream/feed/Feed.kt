@@ -64,6 +64,7 @@ import dev.openstream.library.ItemList
 import dev.openstream.library.Library
 import dev.openstream.library.liveItems
 import dev.openstream.platform.Channel
+import dev.openstream.platform.ItemKind
 import dev.openstream.platform.PlatformId
 import dev.openstream.platform.StreamItem
 import dev.openstream.platform.StreamingPlatform
@@ -85,6 +86,17 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private const val STALE_AFTER_MS = 30 * 60_000L
+
+/**
+ * What a refresh brought that is news: items the feed did not have ([known] holds its keys), and broadcasts that
+ * went on air since, which the feed may have had already as a video to come ([wasLive]: the keys of those on air
+ * before). Nothing on the very first refresh, when everything would be new.
+ */
+internal fun freshItems(items: List<StreamItem>, known: Set<String>, wasLive: Set<String>, first: Boolean): List<StreamItem> =
+    if (first) emptyList() else items.filter {
+        val key = "${it.platform.id}|${it.id}"
+        key !in known || (it.kind == ItemKind.LIVE && key !in wasLive)
+    }
 
 /** Fills the feed: asks every subscribed channel for its newest uploads, a few channels at a time. */
 class FeedRefresher(
@@ -110,6 +122,7 @@ class FeedRefresher(
         try {
             withContext(Dispatchers.Main.immediate) { refreshing = true }
             val known = library.feedKeys()
+            val wasLive = library.liveFeedItems().map { "${it.platform.id}|${it.id}" }.toSet()
             val failed = ConcurrentLinkedQueue<RefreshFailure>()
             val gate = Semaphore(8)
             val items = coroutineScope {
@@ -137,7 +150,7 @@ class FeedRefresher(
                 failures = sortedFailures
                 lastRefresh = now
             }
-            return if (first) emptyList() else items.filter { "${it.platform.id}|${it.id}" !in known }
+            return freshItems(items, known, wasLive, first)
         } finally {
             withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) { refreshing = false }
             refreshLock.unlock()

@@ -1,5 +1,7 @@
 package dev.openstream.platform
 
+import dev.openstream.platform.ItemKind
+import dev.openstream.platform.StreamItem
 import dev.openstream.platform.chzzk.ChzzkPlatform
 import dev.openstream.platform.twitch.TwitchPlatform
 import dev.openstream.platform.youtube.YouTubePlatform
@@ -40,13 +42,22 @@ class RefreshLiveCheck {
             PlatformId.TWITCH to TwitchPlatform(client),
         )
         val failures = ConcurrentHashMap<Channel, Throwable>()
+        val live = java.util.concurrent.ConcurrentLinkedQueue<StreamItem>()
         val gate = Semaphore(8)
         val start = System.currentTimeMillis()
         coroutineScope {
             channels.map { channel ->
-                async { gate.withPermit { runCatching { platforms.getValue(channel.platform).latest(channel) }.onFailure { failures[channel] = it } } }
+                async {
+                    gate.withPermit {
+                        runCatching { platforms.getValue(channel.platform).latest(channel) }
+                            .onFailure { failures[channel] = it }
+                            .onSuccess { items -> items.filter { it.kind == ItemKind.LIVE }.forEach { live.add(it) } }
+                    }
+                }
             }.awaitAll()
         }
+        // What the row of channels on air will show.
+        live.forEach { println("REFRESH LIVE ${it.platform.id} '${it.channel.name}': ${it.title} ${it.id}") }
         println("REFRESH ${channels.size} channels in ${(System.currentTimeMillis() - start) / 1000}s, ${failures.size} failed")
         // What the list behind "채널 N개를 불러오지 못함" will show.
         failures.forEach { (channel, e) ->

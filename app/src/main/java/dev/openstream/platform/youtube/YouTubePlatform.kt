@@ -250,12 +250,16 @@ class YouTubePlatform(private val client: OkHttpClient) : StreamingPlatform {
         Page(items.filterIsInstance<StreamInfoItem>().map { it.toItem() }, token(next))
     }
 
-    /** From the channel's RSS feed: one small request, where the channel page takes several large ones. */
+    /** The channel's newest uploads, and in front or among them the broadcast it is on air with ([liveItems]). */
     override suspend fun latest(channel: Channel): List<StreamItem> = withContext(Dispatchers.IO) {
-        val channelId = youtubeChannelId(channel.id) ?: return@withContext fromPage(channel)
-        val xml = fetchFeed(client, "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
-            ?: return@withContext fromPage(channel)
-        parseFeed(xml, channel)
+        liveItems(newest(channel), channel, resolve = { resolveLive(client, channel.id) }, ask = { askLive(client, it) })
+    }
+
+    /** From the channel's RSS feed: one small request, where the channel page takes several large ones. */
+    private suspend fun newest(channel: Channel): List<StreamItem> {
+        val channelId = youtubeChannelId(channel.id) ?: return fromPage(channel)
+        val xml = fetchFeed(client, "https://www.youtube.com/feeds/videos.xml?channel_id=$channelId") ?: return fromPage(channel)
+        return parseFeed(xml, channel)
     }
 
     /** The newest uploads from the channel page; a channel YouTube took down fails with YouTube's own reason. */

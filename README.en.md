@@ -63,7 +63,7 @@ With an Anthropic API key, video titles and channel names that are neither Korea
 - **Timestamps**: a time like "12:34" in the description or a comment jumps there
 - **Chapters**: YouTube chapters are marked on the seek bar, the current one is named under the video, and tapping it opens a list to jump from
 - **Links** in descriptions, comments and channel descriptions open YouTube, CHZZK, Twitch and VK videos and channels inside the app; a link with a time starts there (or seeks there, on the video you're watching), anything else opens in the browser
-- **GIFs and emotes**: GIFs in YouTube comments and Twitch chat, and emotes in Twitch and CHZZK chat, show as pictures and move when they're animated; chat translation leaves emotes out
+- **GIFs and emotes**: GIFs in YouTube comments and Twitch chat, and emotes in YouTube, Twitch and CHZZK chat, show as pictures and move when they're animated; chat translation leaves emotes out
 - **Keyboard**: Space/K play-pause, J/L/←/→ seek 10 s, F full screen
 
 ### Downloads
