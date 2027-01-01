@@ -216,6 +216,14 @@ private fun Subtitles(settings: AppSettings, models: ModelFiles, onGlossary: () 
         Text("용어집", Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    val screenText by settings.subtitlesScreenText.collectAsState()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("화면 글자도 번역")
+            Note("영상에 나오는 자막·텔롭을 읽어 화면 위쪽에 한국어로 띄웁니다. API 비용이 조금 더 듭니다.")
+        }
+        Switch(screenText, settings::setSubtitlesScreenText)
+    }
     val chargingOnly by settings.subtitlesChargingOnly.collectAsState()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {

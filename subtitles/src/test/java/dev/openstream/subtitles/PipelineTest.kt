@@ -26,9 +26,11 @@ class PipelineTest {
         engine: () -> SpeechEngine = { FakeEngine() },
         translate: (suspend (List<String>, List<String>, List<GlossaryEntry>, String) -> List<String>)? = toKorean,
         published: MutableList<String> = mutableListOf(),
+        frames: ((String) -> Frames?)? = null,
+        readPictures: (suspend (List<ByteArray>, List<ScreenLine>, List<GlossaryEntry>, String) -> List<List<ScreenLine>>)? = null,
     ) = SubtitlePipeline(
         store, cache, ModelFiles(File(cache, "models"), emptyList()), extract, { engine() }, { FakeSplitter() },
-        { emptyList() }, translate, { _, srt -> published += srt; "content://srt" },
+        { emptyList() }, translate, { _, srt -> published += srt; "content://srt" }, frames, readPictures,
     )
 
     @Test fun runsAllStages() = runBlocking {
@@ -133,5 +135,60 @@ class PipelineTest {
         pipeline().run(j)
         assertEquals(Stage.DONE, store.get("v")!!.stage)
         assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
+    }
+
+    private class OnePicture : Frames {
+        override val durationMs = 3000L
+        override fun at(ms: Long) = Picture(byteArrayOf(1), byteArrayOf(1))
+        override fun close() {}
+    }
+
+    private val caption: suspend (List<ByteArray>, List<ScreenLine>, List<GlossaryEntry>, String) -> List<List<ScreenLine>> =
+        { pictures, _, _, _ -> pictures.map { listOf(ScreenLine("速報", "속보")) } }
+
+    @Test fun textOnScreenGoesIntoTheSubtitlesAtTheTop() = runBlocking {
+        pipeline(frames = { OnePicture() }, readPictures = caption).run(job("v"))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertTrue(File(store.dir("v"), "ko.srt").readText().contains("{\\an8}속보"))
+    }
+
+    // A video shared from another app can be gone by the time its turn comes; its sound was taken out earlier.
+    @Test fun aVideoWhosePicturesCannotBeOpenedStillGetsItsSpeech() = runBlocking {
+        pipeline(frames = { throw FileNotFoundException() }, readPictures = caption).run(job("v"))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
+    }
+
+    @Test fun whatWasReadOffTheScreenIsNotPaidForTwice() = runBlocking {
+        var read = 0
+        val counting: suspend (List<ByteArray>, List<ScreenLine>, List<GlossaryEntry>, String) -> List<List<ScreenLine>> =
+            { p, b, g, t -> read++; caption(p, b, g, t) }
+        pipeline(translate = { _, _, _, _ -> throw TranslationException("x") }, frames = { OnePicture() }, readPictures = counting).run(job("v"))
+        assertEquals(Stage.FAILED, store.get("v")!!.stage)
+        pipeline(frames = { OnePicture() }, readPictures = counting).run(store.get("v")!!.copy(stage = Stage.QUEUED))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertEquals(1, read)
+    }
+
+    @Test fun withScreenTextSwitchedOffNothingIsRead() = runBlocking {
+        var read = 0
+        pipeline(frames = { null }, readPictures = { p, b, g, t -> read++; caption(p, b, g, t) }).run(job("v"))
+        assertEquals(Stage.DONE, store.get("v")!!.stage)
+        assertEquals(0, read)
+        assertFalse(File(store.dir("v"), "ko.srt").readText().contains("an8"))
+    }
+
+    // Reading the screen is the extra; a request that fails there must not cost the video its subtitles.
+    @Test fun whenTheScreenCannotBeReadTheSpeechStillGetsItsSubtitlesAndTheJobSaysSo() = runBlocking {
+        pipeline(frames = { OnePicture() }, readPictures = { _, _, _, _ -> throw TranslationException("요청 한도를 넘었습니다.") }).run(job("v"))
+        val j = store.get("v")!!
+        assertEquals(Stage.DONE, j.stage)
+        assertEquals(SCREEN_NOT_READ_MESSAGE, j.error)
+        assertTrue(File(store.dir("v"), "ko.srt").readText().contains("ko"))
+    }
+
+    @Test fun aMissingKeyWhileReadingTheScreenWaitsForOne() = runBlocking {
+        pipeline(frames = { OnePicture() }, readPictures = { _, _, _, _ -> throw TranslationException(NO_API_KEY_MESSAGE) }).run(job("v"))
+        assertEquals(Stage.WAITING_FOR_KEY, store.get("v")!!.stage)
     }
 }

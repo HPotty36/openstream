@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 
-enum class Stage { QUEUED, PREPARING, EXTRACTING, TRANSCRIBING, TRANSLATING, WAITING_FOR_KEY, DONE, FAILED }
+enum class Stage { QUEUED, PREPARING, EXTRACTING, TRANSCRIBING, READING_SCREEN, TRANSLATING, WAITING_FOR_KEY, DONE, FAILED }
 
 /** Subtitles for one video, from the queue to the finished SRT. [progress] is 0–1 within the current stage. */
 data class SubtitleJob(
@@ -50,7 +50,7 @@ internal fun File.writeAtomically(text: String) {
     }
 }
 
-private val RUNNING = setOf(Stage.QUEUED, Stage.PREPARING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.TRANSLATING)
+private val RUNNING = setOf(Stage.QUEUED, Stage.PREPARING, Stage.EXTRACTING, Stage.TRANSCRIBING, Stage.READING_SCREEN, Stage.TRANSLATING)
 
 /** The jobs, one folder each under [root] (`job.json`, `transcript.json`, `ko.srt`), kept across restarts. */
 class JobStore(private val root: File) {

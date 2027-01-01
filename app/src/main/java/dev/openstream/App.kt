@@ -82,6 +82,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
             glossary = { library.glossary() },
             translate = translator::translateSubtitles,
             publish = subtitleFiles::publish,
+            frames = { uri -> if (settings.subtitlesScreenText.value) dev.openstream.captions.VideoFrames(this, Uri.parse(uri)) else null },
+            readPictures = translator::readScreen,
         )
     }
 

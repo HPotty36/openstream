@@ -5,6 +5,9 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 
+/** On a finished job whose speech got subtitles but whose screen text could not be read. */
+const val SCREEN_NOT_READ_MESSAGE = "화면 글자는 읽지 못했습니다."
+
 private class JobRemoved : Exception()
 private class ModelDownloadFailed(cause: Exception) : Exception(cause)
 
@@ -23,6 +26,9 @@ class SubtitlePipeline(
     private val glossary: suspend () -> List<GlossaryEntry>,
     private val translate: (suspend (lines: List<String>, before: List<String>, glossary: List<GlossaryEntry>, title: String) -> List<String>)?,
     private val publish: suspend (SubtitleJob, String) -> String?,
+    /** The video's pictures, for the text shown in them; null from it while that is switched off. */
+    private val frames: ((uri: String) -> Frames?)? = null,
+    private val readPictures: (suspend (pictures: List<ByteArray>, before: List<ScreenLine>, glossary: List<GlossaryEntry>, title: String) -> List<List<ScreenLine>>)? = null,
 ) {
     private fun work(uri: String) = File(cacheRoot, keyOf(uri))
     private fun pcm(uri: String) = File(work(uri), "audio.pcm")
@@ -39,6 +45,7 @@ class SubtitlePipeline(
     }
 
     suspend fun run(job: SubtitleJob, existingOnly: Boolean = false) = guarded(job, existingOnly) {
+        var screenFailed = false
         prepare(job.uri)
         var transcript = savedTranscript(job.uri)
         if (!transcript.complete) {
@@ -62,6 +69,8 @@ class SubtitlePipeline(
         work(job.uri).deleteRecursively()
         val srt = srtFile(job.uri)
         if (!srt.exists()) {
+            // Before the speech is translated: what is read is saved as it comes, so a run that stops later keeps it.
+            val onScreen = screenCues(withoutSpoken(screenText(job) { screenFailed = true }.frames, transcript.lines))
             val cues = if (transcript.lines.isEmpty()) emptyList() else {
                 val ask = translate ?: run {
                     store.update(job.uri) { it.copy(stage = Stage.WAITING_FOR_KEY, progress = 0f, error = null) } ?: throw JobRemoved()
@@ -73,12 +82,61 @@ class SubtitlePipeline(
                     report(job.uri, Stage.TRANSLATING, it.toFloat() / transcript.lines.size)
                 }
             }
-            if (!store.writeFile(job.uri, "ko.srt", writeSrt(linger(cues)))) throw JobRemoved()
+            if (!store.writeFile(job.uri, "ko.srt", writeSrt(linger(cues), onScreen))) throw JobRemoved()
         }
         val published = publish(store.get(job.uri) ?: throw JobRemoved(), srt.readText())
         store.update(job.uri) {
-            it.copy(stage = Stage.DONE, progress = 1f, missed = transcript.missed.size, error = null, srtUri = published ?: it.srtUri)
+            it.copy(stage = Stage.DONE, progress = 1f, missed = transcript.missed.size, error = if (screenFailed) SCREEN_NOT_READ_MESSAGE else null, srtUri = published ?: it.srtUri)
         } ?: throw JobRemoved()
+    }
+
+    /**
+     * The text shown in the video's pictures, read now or taken from what an earlier run saved. A video that cannot
+     * be opened any more (one shared from another app) has none; its speech still gets subtitles.
+     */
+    private suspend fun screenText(job: SubtitleJob, onFailed: () -> Unit): ScreenText = try {
+        readScreenText(job)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: JobRemoved) {
+        throw e
+    } catch (e: Exception) {
+        // A key that is missing or wrong stops the speech as well; anything else costs only the screen text.
+        if (e is TranslationException && e.needsKey) throw e
+        onFailed()
+        val file = File(store.dir(job.uri), "screen.json")
+        if (file.exists()) runCatching { screenTextOf(file.readText()) }.getOrElse { ScreenText() } else ScreenText()
+    }
+
+    private suspend fun readScreenText(job: SubtitleJob): ScreenText {
+        val open = frames ?: return ScreenText()
+        val ask = readPictures ?: return ScreenText()
+        val video = try {
+            open(job.uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: return ScreenText()
+        val file = File(store.dir(job.uri), "screen.json")
+        val saved = if (file.exists()) runCatching { screenTextOf(file.readText()) }.getOrElse { ScreenText() } else ScreenText()
+        if (saved.complete) {
+            video.close()
+            return saved
+        }
+        try {
+            report(job.uri, Stage.READING_SCREEN)
+        } catch (e: Throwable) {
+            video.close()
+            throw e
+        }
+        val terms = glossary()
+        return readScreen(
+            video,
+            saved,
+            { pictures, before -> ask(pictures, before, terms, job.title) },
+            { if (!store.writeFile(job.uri, "screen.json", it.toJson())) throw JobRemoved() },
+        ) { report(job.uri, Stage.READING_SCREEN, it) }
     }
 
     /** Takes the audio out now, for a video the app may not be allowed to open later; the job stays queued. */

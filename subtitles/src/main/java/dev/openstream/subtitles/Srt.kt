@@ -7,13 +7,21 @@ private val BLANK_LINES = Regex("\n{2,}")
 /** One subtitle on screen from [startMs] to [endMs]. */
 data class Cue(val startMs: Long, val endMs: Long, val text: String)
 
-/** The cues as a SubRip file; blank ones are left out and the rest numbered from 1. */
-fun writeSrt(cues: List<Cue>): String = cues.filter { it.text.isNotBlank() }
-    .mapIndexed { i, cue ->
-        val body = cue.text.trim().replace("\r\n", "\n").replace('\r', '\n').replace(BLANK_LINES, "\n")
-        "${i + 1}\n${srtTime(cue.startMs)} --> ${srtTime(cue.endMs)}\n$body\n"
-    }
-    .joinToString("\n")
+// Players that know the tag put the cue at the top of the picture, clear of the speech at the bottom.
+private const val AT_TOP = "{\\an8}"
+
+/**
+ * The cues as a SubRip file; blank ones are left out and the rest numbered from 1. The [top] ones, text that was
+ * on screen, go in among the speech by time and are marked to show at the top.
+ */
+fun writeSrt(cues: List<Cue>, top: List<Cue> = emptyList()): String =
+    (cues.map { it to "" } + top.map { it to AT_TOP }).filter { it.first.text.isNotBlank() }
+        .sortedBy { it.first.startMs }
+        .mapIndexed { i, (cue, mark) ->
+            val body = cue.text.trim().replace("\r\n", "\n").replace('\r', '\n').replace(BLANK_LINES, "\n")
+            "${i + 1}\n${srtTime(cue.startMs)} --> ${srtTime(cue.endMs)}\n$mark$body\n"
+        }
+        .joinToString("\n")
 
 private const val READ_CHARS_PER_SECOND = 12
 private const val SHORTEST_MS = 1200L

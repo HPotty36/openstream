@@ -19,6 +19,14 @@ class SubtitleStatusTest {
         assertEquals("자막 실패 · 다시 시도", statusLabel(job(Stage.FAILED)))
     }
 
+    @Test fun readingTheScreenShowsHowFarItIs() {
+        assertEquals("화면 글자 읽는 중 40%", statusLabel(job(Stage.READING_SCREEN, 0.4f)))
+    }
+
+    @Test fun doneSaysWhenTheScreenTextIsMissing() {
+        assertEquals("자막 있음 · 화면 글자는 읽지 못함", statusLabel(job(Stage.DONE).copy(error = dev.openstream.subtitles.SCREEN_NOT_READ_MESSAGE)))
+    }
+
     @Test fun doneCountsMissedSpans() {
         assertEquals("자막 있음 · 빠진 구간 2곳", statusLabel(job(Stage.DONE).copy(missed = 2)))
         assertEquals("자막 있음", statusLabel(job(Stage.DONE)))

@@ -14,6 +14,13 @@ const val TRANSLATION_MODEL = "claude-haiku-5-5"
  */
 const val SUBTITLE_MODEL = "claude-sonnet-5-5"
 
+/**
+ * Reads the text shown in a video's pictures and translates it. Printed text has no misheard words to put right,
+ * and a picture every few seconds adds up: the fast model keeps a 13-minute video at tens of won, where the one
+ * used for speech would cost several times the speech itself.
+ */
+const val SCREEN_MODEL = "claude-haiku-5-5"
+
 enum class ThemeMode(val id: String) { SYSTEM("system"), LIGHT("light"), DARK("dark") }
 
 /** What a playing video does when the app is left: shrink into a small window, go on as sound only, or stop. */
@@ -81,6 +88,15 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
     fun setSubtitlesChargingOnly(on: Boolean) {
         prefs.edit().putBoolean("subtitles_charging_only", on).apply()
         _subtitlesChargingOnly.value = on
+    }
+
+    // Captions and telops in the picture get subtitles too; reading them costs more than translating the speech.
+    private val _subtitlesScreenText = MutableStateFlow(prefs.getBoolean("subtitles_screen_text", true))
+    val subtitlesScreenText: StateFlow<Boolean> = _subtitlesScreenText
+
+    fun setSubtitlesScreenText(on: Boolean) {
+        prefs.edit().putBoolean("subtitles_screen_text", on).apply()
+        _subtitlesScreenText.value = on
     }
 
     @Volatile
